@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src https://ywhbfohkfxsrqrgirtlp.supabase.co; media-src https://ywhbfohkfxsrqrgirtlp.supabase.co blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="robots" content="noindex, nofollow">
+<title>Entregas · osc[AV]lab</title>
+<link rel="icon" href="img/marca.png">
+<link rel="stylesheet" href="css/estilo.css">
+</head>
+<body class="cargando">
+<header class="barra">
+  <a class="marca" href="#/"><img src="img/logo.png" alt="osc[AV]lab"></a>
+  <span class="titulo-app">Entregas</span>
+  <span class="ruta" id="ruta"></span>
+  <span class="hueco"></span>
+  <span class="estado" id="estado"></span>
+  <button class="tecla" id="btn-salir" hidden>Salir</button>
+</header>
+
+<!-- Login del dueño -->
+<section class="vista" id="vista-login" hidden>
+  <form class="caja-login" id="form-login" autocomplete="on">
+    <img src="img/marca.png" alt="" class="marca-grande">
+    <h1>Panel de entregas</h1>
+    <label>Email<input type="email" name="email" required autocomplete="username"></label>
+    <label>Contraseña<input type="password" name="clave" required autocomplete="current-password"></label>
+    <button class="tecla primaria" type="submit">Entrar</button>
+    <p class="aviso" id="login-error"></p>
+  </form>
+</section>
+
+<!-- Contraseña de un enlace de cliente -->
+<section class="vista" id="vista-clave" hidden>
+  <form class="caja-login" id="form-clave">
+    <img src="img/marca.png" alt="" class="marca-grande">
+    <h1>Escucha privada</h1>
+    <p class="sub">Este enlace está protegido. Escribe la contraseña que te enviaron.</p>
+    <label>Contraseña<input type="password" name="clave" required autocomplete="off"></label>
+    <button class="tecla primaria" type="submit">Abrir</button>
+    <p class="aviso" id="clave-error"></p>
+  </form>
+</section>
+
+<!-- Mensaje de error a pantalla completa -->
+<section class="vista" id="vista-error" hidden>
+  <div class="caja-login"><img src="img/marca.png" alt="" class="marca-grande"><h1 id="error-titulo">Enlace no válido</h1><p class="sub" id="error-texto"></p></div>
+</section>
+
+<!-- Panel principal -->
+<section class="vista" id="vista-panel" hidden>
+  <aside class="biblioteca" id="biblioteca">
+    <div class="bloque-cab">
+      <span>Biblioteca</span>
+      <span class="hueco"></span>
+      <button class="tecla mini" id="btn-nueva-carpeta" title="Nueva carpeta">+ carpeta</button>
+      <button class="tecla mini" id="btn-nuevo-proyecto" title="Nuevo proyecto">+ proyecto</button>
+    </div>
+    <nav id="arbol"></nav>
+  </aside>
+
+  <main class="principal" id="principal">
+    <div class="vacio" id="sin-proyecto">Elige un proyecto o crea uno nuevo.</div>
+    <div id="proyecto" hidden>
+      <div class="proyecto-cab">
+        <div>
+          <h2 id="p-nombre"></h2>
+          <div class="meta" id="p-meta"></div>
+        </div>
+        <span class="hueco"></span>
+        <div class="acciones" id="p-acciones">
+          <button class="tecla" id="btn-nueva-cancion">+ Canción</button>
+          <button class="tecla" id="btn-compartir">Compartir</button>
+          <button class="tecla" id="btn-editar-proyecto">Editar</button>
+        </div>
+      </div>
+      <p class="notas-proyecto" id="p-notas" hidden></p>
+      <div id="canciones"></div>
+    </div>
+  </main>
+
+  <aside class="comentarios" id="panel-comentarios">
+    <div class="bloque-cab">
+      <span id="c-titulo">Comentarios</span>
+      <span class="hueco"></span>
+      <label class="interruptor"><input type="checkbox" id="c-todas"> todas las versiones</label>
+    </div>
+    <ol class="lista-com" id="c-lista"></ol>
+    <form class="escribir" id="form-comentar">
+      <div class="fila">
+        <button type="button" class="tecla mini tiempo-chip" id="c-tiempo" title="Comentario en este punto (tecla C)">0:00</button>
+        <input type="text" id="c-autor" maxlength="60" placeholder="Tu nombre" autocomplete="name">
+        <label class="interruptor solo-dueno" title="Nota interna: el cliente no la ve"><input type="checkbox" id="c-privado"> interna</label>
+      </div>
+      <textarea id="c-texto" maxlength="2000" rows="3" placeholder="Escribe un comentario en este punto…"></textarea>
+      <button class="tecla primaria" type="submit">Comentar</button>
+    </form>
+  </aside>
+</section>
+
+<!-- Transporte -->
+<footer class="transporte" id="transporte" hidden>
+  <button class="tecla redonda" id="t-play" title="Reproducir / pausa (espacio)"><span class="icono-play"></span></button>
+  <button class="tecla mini" id="t-atras" title="−5 s (←)">−5 s</button>
+  <button class="tecla mini" id="t-adelante" title="+5 s (→)">+5 s</button>
+  <div class="lcd">
+    <span class="lcd-tiempo" id="t-tiempo">0:00.0</span>
+    <span class="lcd-total" id="t-total">/ 0:00.0</span>
+  </div>
+  <div class="t-info">
+    <span class="t-cancion" id="t-cancion">—</span>
+    <span class="t-version" id="t-version"></span>
+  </div>
+  <span class="hueco"></span>
+  <span class="ayuda-teclas">espacio · ← → · 1–9 versión · C comentar</span>
+</footer>
+
+<!-- Diálogos -->
+<dialog id="dlg">
+  <form method="dialog" id="dlg-form">
+    <h3 id="dlg-titulo"></h3>
+    <div id="dlg-cuerpo"></div>
+    <div class="dlg-pie">
+      <span class="aviso" id="dlg-error"></span>
+      <span class="hueco"></span>
+      <button class="tecla" value="cancelar" type="button" id="dlg-cancelar">Cancelar</button>
+      <button class="tecla primaria" value="ok" type="submit" id="dlg-ok">Aceptar</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="js/config.js"></script>
+<script src="js/midi.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

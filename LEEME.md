@@ -1,0 +1,49 @@
+# osc[AV]lab Entregas · v0.1
+
+Web privada para entregar y revisar versiones de producción, mezcla y máster con clientes (estilo Samply).
+
+- **Carpetas → proyectos → canciones → versiones** (Produ / Mix / Máster).
+- **Reproductor** con forma de onda; al cambiar de versión sigue en el mismo segundo (A/B). Teclas: espacio, ← →, ↑ ↓ canción, 1–9 versión, C comentar.
+- **Comentarios en la línea de tiempo**, con «hecho» y notas internas que el cliente no ve. Se actualizan solos cada 20 s.
+- **Enlaces para clientes sin cuenta**: contraseña opcional, caducidad, permitir comentar y/o descargar, se pueden desactivar.
+- **Exportar a Live**: MIDI con un clip dummy por versión (largo exacto del audio, al BPM del proyecto), una pista «Comentarios» con una nota en cada comentario y marcadores MIDI; y CSV.
+
+## Arquitectura y seguridad
+
+| Pieza | Dónde |
+|---|---|
+| Web estática (HTML/CSS/JS, sin dependencias) | GitHub Pages |
+| API: una sola Edge Function `entregas` | Supabase (proyecto «Tools») |
+| Datos: tablas `ent_*` | Postgres con RLS activado y **sin políticas** (nadie entra salvo la función) |
+| Audios | Bucket **privado** `entregas`, solo con URLs firmadas (escucha 2 h, descarga 30 min) |
+
+- En la web **no hay ninguna clave**, ni la anon. La service role solo existe dentro de la función (variable de entorno de Supabase).
+- Panel solo para dueños (`ent_duenos`). El login pasa por la función, que rechaza cuentas que no sean dueño.
+- Contraseñas de enlaces con PBKDF2-SHA256 (120 000 iteraciones, sal aleatoria). Tokens de 256 bits.
+- Límites de peticiones por IP: login 8/15 min, contraseña de enlace 8/10 min por enlace, comentarios 15/min, etc.
+- CORS solo para `https://oscavlab.github.io` (y localhost para pruebas).
+- CSP estricta por `<meta>` (sin scripts inline ni de terceros), `no-referrer`, y la página se niega a cargarse dentro de un iframe (anti-clickjacking; Pages no deja poner cabeceras).
+- Todo el texto de usuarios se pinta con `textContent` (sin XSS). El CSV escapa fórmulas.
+- La sesión del panel vive en `sessionStorage` (se cierra con la pestaña). Una cookie httpOnly no es posible porque la web y Supabase están en dominios distintos y Safari bloquea esas cookies.
+
+## Puesta en marcha (una vez)
+
+1. **Restaurar «Tools»** si está en pausa: supabase.com → proyecto Tools → *Restore project*.
+2. **SQL**: SQL Editor → pegar `supabase/01_esquema.sql` → *Run*. Al final debe salir una fila con tu email.
+3. **Edge Function**: Edge Functions → *Deploy a new function* → *Via Editor* → nombre `entregas` → pegar `supabase/functions/entregas/index.ts` → *Deploy*. Luego en *Details* desactiva **Verify JWT** y guarda.
+4. **Límite de archivo**: Storage → Settings → *Upload file size limit* = 50 MB (máximo del plan gratis).
+5. **Opcional, recomendado**: Authentication → Sign In / Providers → desactiva *Allow new users to sign up* (tu cuenta ya existe).
+6. **GitHub Pages**: Settings → Pages → *Deploy from a branch* → `main` / root.
+
+Entra con el mismo email y contraseña de tu cuenta de Supabase «Tools» (la que usas en EUCL).
+
+## Límites del plan gratis
+
+- 1 GB de almacenamiento y 50 MB por archivo. Un WAV estéreo 24/48 de 5 min pesa ~86 MB: para escucha sube **FLAC** (~50–60 %) o **MP3 320**. Si se queda corto: Supabase Pro (100 GB) o mover los audios a Cloudflare R2.
+- Supabase pausa los proyectos gratis tras 7 días sin uso.
+
+## Pendiente (siguientes versiones)
+
+- `.als` de Live con locators reales a partir de una plantilla guardada desde tu Live 12.
+- Subir el WAV original aparte del archivo de escucha.
+- Comparar nivel (igualar loudness) entre versiones.
