@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas · Edge Function "entregas" v0.1
+// osc[AV]lab Entregas · Edge Function "entregas" v0.2
 // Única puerta entre la web (GitHub Pages) y Supabase.
 // - La web NO lleva ninguna clave: habla solo con esta función.
 // - La service role vive aquí (variable de entorno del servidor, nunca en el repo).
