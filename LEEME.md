@@ -2,8 +2,8 @@
 
 Web privada para entregar y revisar versiones de producción, mezcla y máster con clientes (estilo Samply).
 
-- **Carpetas → proyectos → canciones → versiones** (Produ / Mix / Máster).
-- **Reproductor** con forma de onda; al cambiar de versión sigue en el mismo segundo (A/B). Teclas: espacio, ← →, ↑ ↓ canción, 1–9 versión, C comentar.
+- **Carpetas → proyectos → canciones → versiones**. Cada proyecto es un servicio (Producción, Mezcla o Máster); las versiones tienen nombre libre (Maqueta, Rough mix, v1, v2, Máster v2…) y pueden marcarse como referencia.
+- **Reproductor** con forma de onda; al cambiar de versión sigue en el mismo segundo (A/B). Botón A/B vuelve a la versión anterior. **Igualar nivel** mide los LUFS de cada versión al subirla y baja las más fuertes hasta la más suave, para comparar sin que gane la más alta. Teclas: espacio, ← →, ↑ ↓ canción, 1–9 versión, A anterior, L nivel, C comentar.
 - **Comentarios en la línea de tiempo**, con «hecho» y notas internas que el cliente no ve. Se actualizan solos cada 20 s.
 - **Enlaces para clientes sin cuenta**: contraseña opcional, caducidad, permitir comentar y/o descargar, se pueden desactivar.
 - **Exportar a Live**: MIDI con un clip dummy por versión (largo exacto del audio, al BPM del proyecto), una pista «Comentarios» con una nota en cada comentario y marcadores MIDI; y CSV.
@@ -46,4 +46,3 @@ Entra con el mismo email y contraseña de tu cuenta de Supabase «Tools» (la qu
 
 - `.als` de Live con locators reales a partir de una plantilla guardada desde tu Live 12.
 - Subir el WAV original aparte del archivo de escucha.
-- Comparar nivel (igualar loudness) entre versiones.

@@ -7,12 +7,17 @@
   --mute: #7A766D; --texto: #E4E0D6; --tenue: #A29D92;
   --produ: #C9A24A; --mix: #00B3A4; --master: #F4F1EA;
   --rojo: #D8664F;
+  --acento: var(--mix);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Inter", Arial, sans-serif;
   --r: 4px;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* color de acento según el servicio del proyecto */
+body[data-servicio="produ"] { --acento: var(--produ); }
+body[data-servicio="mix"] { --acento: var(--mix); }
+body[data-servicio="master"] { --acento: var(--master); }
 html, body { height: 100%; }
 body {
   margin: 0; background: var(--ink); color: var(--texto);
@@ -115,7 +120,7 @@ body.es-cliente .biblioteca, body.es-cliente .solo-dueno { display: none; }
   background: var(--ink-soft); border: 1px solid var(--linea); border-radius: 6px;
   margin-bottom: 12px; padding: 12px 14px 10px;
 }
-.cancion.activa { border-color: var(--linea-2); box-shadow: inset 3px 0 0 var(--turq); }
+.cancion.activa { border-color: var(--linea-2); box-shadow: inset 3px 0 0 var(--acento); }
 .cancion.soltar { border-color: var(--turq); border-style: dashed; }
 .cancion-cab { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .cancion-cab h3 { margin: 0; font-size: 16px; font-weight: 500; color: var(--paper); min-width: 8ch; }
@@ -123,12 +128,9 @@ body.es-cliente .biblioteca, body.es-cliente .solo-dueno { display: none; }
 .version { padding: 4px 10px 4px 8px; font-size: 12px; }
 .version .led { width: 7px; height: 7px; border-radius: 50%; background: #2c2a26; border: 1px solid #0a0a09; }
 .version.sel { background: var(--ink); color: var(--paper); border-color: var(--mute); }
-.version.sel.fase-produ .led { background: var(--produ); }
-.version.sel.fase-mix .led { background: var(--mix); }
-.version.sel.fase-master .led { background: var(--master); }
-.fase-produ .led { box-shadow: inset 0 0 0 1px rgba(201,162,74,.35); }
-.fase-mix .led { box-shadow: inset 0 0 0 1px rgba(0,179,164,.35); }
-.fase-master .led { box-shadow: inset 0 0 0 1px rgba(244,241,234,.3); }
+.version.sel .led { background: var(--acento); }
+.version.tipo-referencia { font-style: italic; }
+.version.tipo-referencia .led { border-radius: 1px; }
 .subir { cursor: pointer; }
 
 /* pantalla de la forma de onda: como un display */
@@ -172,8 +174,7 @@ body.es-cliente .biblioteca, body.es-cliente .solo-dueno { display: none; }
 .acc { display: flex; gap: 12px; margin-top: 4px; }
 .hecho { font-size: 11px; color: var(--mute); }
 .chip-v { font: 10px var(--mono); padding: 0 5px; border: 1px solid var(--linea-2); border-radius: 3px; color: var(--tenue); }
-.chip-v.fase-produ { border-color: rgba(201,162,74,.5); }
-.chip-v.fase-mix { border-color: rgba(0,179,164,.5); }
+.chip-v.tipo-referencia { font-style: italic; }
 .escribir { border-top: 1px solid var(--linea); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; background: var(--ink-3); }
 .escribir .fila { display: flex; gap: 8px; align-items: center; }
 .escribir input[type=text] { flex: 1; min-width: 0; padding: 5px 8px; font-size: 13px; }
@@ -193,8 +194,13 @@ body.es-cliente .biblioteca, body.es-cliente .solo-dueno { display: none; }
 .t-info { display: flex; flex-direction: column; min-width: 0; }
 .t-cancion { color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .t-version { font: 12px var(--mono); color: var(--tenue); }
-.t-version.fase-produ { color: var(--produ); }
-.t-version.fase-mix { color: var(--mix); }
+.t-version { color: var(--acento); }
+#t-igualar .led { width: 7px; height: 7px; border-radius: 50%; background: #2c2a26; border: 1px solid #0a0a09; }
+#t-igualar.on .led { background: var(--turq); }
+#t-igualar.on { color: var(--paper); }
+.tecla:disabled { opacity: .4; cursor: default; }
+.lufs { font-family: var(--mono); font-size: 11px; }
+.lufs.on { color: var(--turq-soft); }
 .ayuda-teclas { font: 11px var(--mono); color: var(--mute); }
 
 /* ---------- diálogo ---------- */

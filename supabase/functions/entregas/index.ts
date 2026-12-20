@@ -22,7 +22,8 @@ const MIMES = new Set([
   "audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg", "audio/mp3", "audio/flac", "audio/x-flac",
   "audio/aac", "audio/mp4", "audio/x-m4a", "audio/aiff", "audio/x-aiff", "audio/ogg",
 ]);
-const FASES = new Set(["produ", "mix", "master"]);
+const SERVICIOS = new Set(["produ", "mix", "master"]);
+const TIPOS = new Set(["referencia", "version"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class Fallo extends Error {
@@ -136,12 +137,12 @@ async function enlaceValido(token: unknown, clave: unknown, ip: string) {
 
 // ---------- lectura de un proyecto ----------
 async function cargarProyecto(proyectoId: string, paraCliente: boolean, permiteDescarga: boolean) {
-  const proyecto = q(await db.from("ent_proyectos").select("id,nombre,cliente,bpm,notas,carpeta_id,creado").eq("id", proyectoId).maybeSingle());
+  const proyecto = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,bpm,notas,carpeta_id,creado").eq("id", proyectoId).maybeSingle());
   if (!proyecto) throw new Fallo(404, "Proyecto no encontrado");
   const canciones = q(await db.from("ent_canciones").select("id,nombre,bpm,orden,creado").eq("proyecto_id", proyectoId).order("orden").order("creado")) ?? [];
   const idsC = canciones.map((c: { id: string }) => c.id);
   const versiones = idsC.length
-    ? q(await db.from("ent_versiones").select("id,cancion_id,fase,etiqueta,ruta,archivo,mime,bytes,duracion,picos,notas,creado").in("cancion_id", idsC).order("creado")) ?? []
+    ? q(await db.from("ent_versiones").select("id,cancion_id,tipo,etiqueta,ruta,archivo,mime,bytes,duracion,picos,lufs,pico_db,notas,creado").in("cancion_id", idsC).order("creado")) ?? []
     : [];
   // URLs firmadas (2 h) para escuchar; descarga solo si se permite.
   if (versiones.length) {
@@ -194,6 +195,7 @@ const TABLAS: Record<string, { tabla: string; limpiar: (d: Record<string, unknow
     limpiar: (d, crear) => quitarIndef({
       nombre: crear || "nombre" in d ? texto(d.nombre, 120, true) : undefined,
       cliente: "cliente" in d ? texto(d.cliente, 120) : undefined,
+      servicio: "servicio" in d ? (SERVICIOS.has(String(d.servicio)) ? String(d.servicio) : (() => { throw new Fallo(400, "Servicio no válido"); })()) : undefined,
       bpm: "bpm" in d ? numero(d.bpm, 20, 400) ?? 120 : undefined,
       notas: "notas" in d ? texto(d.notas, 4000) : undefined,
       carpeta_id: "carpeta_id" in d ? (d.carpeta_id ? id(d.carpeta_id) : null) : undefined,
@@ -211,9 +213,9 @@ const TABLAS: Record<string, { tabla: string; limpiar: (d: Record<string, unknow
   version: {
     tabla: "ent_versiones",
     limpiar: (d) => {
-      if ("fase" in d && !FASES.has(String(d.fase))) throw new Fallo(400, "Fase no válida");
+      if ("tipo" in d && !TIPOS.has(String(d.tipo))) throw new Fallo(400, "Tipo no válido");
       return quitarIndef({
-        fase: "fase" in d ? String(d.fase) : undefined,
+        tipo: "tipo" in d ? String(d.tipo) : undefined,
         etiqueta: "etiqueta" in d ? texto(d.etiqueta, 60, true) : undefined,
         notas: "notas" in d ? texto(d.notas, 2000) : undefined,
       });
@@ -250,7 +252,7 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
     const datos = await cargarProyecto(e.proyecto_id, true, e.permite_descarga);
     return {
       ...datos,
-      proyecto: { nombre: datos.proyecto.nombre, cliente: datos.proyecto.cliente, bpm: datos.proyecto.bpm, notas: datos.proyecto.notas },
+      proyecto: { nombre: datos.proyecto.nombre, cliente: datos.proyecto.cliente, servicio: datos.proyecto.servicio, bpm: datos.proyecto.bpm, notas: datos.proyecto.notas },
       enlace: { nombre: e.nombre, permite_comentar: e.permite_comentar, permite_descarga: e.permite_descarga, caduca: e.caduca },
     };
   },
@@ -281,7 +283,7 @@ function sesion(s: { access_token: string; refresh_token: string; expires_at?: n
 const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> = {
   async arbol() {
     const carpetas = q(await db.from("ent_carpetas").select("id,nombre,orden").order("orden").order("nombre")) ?? [];
-    const proyectos = q(await db.from("ent_proyectos").select("id,nombre,cliente,carpeta_id,creado").order("creado", { ascending: false })) ?? [];
+    const proyectos = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,carpeta_id,creado").order("creado", { ascending: false })) ?? [];
     return { carpetas, proyectos };
   },
   async proyecto({ b }) {
@@ -343,14 +345,15 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
     if (!ruta.startsWith(`${c.proyecto_id}/${cid}/`) || ruta.includes("..")) throw new Fallo(400, "Ruta no válida");
     const existe = await db.storage.from(BUCKET).createSignedUrl(ruta, 10);
     if (existe.error) throw new Fallo(400, "El archivo no llegó a subirse");
-    const fase = String(b.fase ?? "mix");
-    if (!FASES.has(fase)) throw new Fallo(400, "Fase no válida");
+    const tipo = String(b.tipo ?? "version");
+    if (!TIPOS.has(tipo)) throw new Fallo(400, "Tipo no válido");
     let picos = null;
     if (Array.isArray(b.picos) && b.picos.length <= 8000) picos = b.picos.map((x: unknown) => Math.max(-127, Math.min(127, Math.round(Number(x) || 0))));
     const fila = q(await db.from("ent_versiones").insert({
-      cancion_id: cid, fase, etiqueta: texto(b.etiqueta, 60, true), ruta,
+      cancion_id: cid, tipo, etiqueta: texto(b.etiqueta, 60, true), ruta,
       archivo: texto(b.archivo, 200, true), mime: texto(b.mime, 60), bytes: numero(b.bytes, 0, 5e9),
-      duracion: numero(b.duracion, 0, 86400), picos, notas: texto(b.notas, 2000),
+      duracion: numero(b.duracion, 0, 86400), picos,
+      lufs: numero(b.lufs, -120, 10), pico_db: numero(b.pico_db, -200, 30), notas: texto(b.notas, 2000),
     }).select("id").single());
     return { id: fila.id };
   },

@@ -24,6 +24,7 @@ create table if not exists public.ent_proyectos (
   carpeta_id uuid references public.ent_carpetas(id) on delete set null,
   nombre     text not null check (char_length(nombre) between 1 and 120),
   cliente    text check (char_length(cliente) <= 120),
+  servicio   text not null default 'mix' check (servicio in ('produ','mix','master')), -- Producción / Mezcla / Máster
   bpm        numeric(6,2) not null default 120 check (bpm between 20 and 400),
   notas      text check (char_length(notas) <= 4000),
   creado     timestamptz not null default now()
@@ -41,14 +42,16 @@ create table if not exists public.ent_canciones (
 create table if not exists public.ent_versiones (
   id          uuid primary key default gen_random_uuid(),
   cancion_id  uuid not null references public.ent_canciones(id) on delete cascade,
-  fase        text not null check (fase in ('produ','mix','master')),
-  etiqueta    text not null check (char_length(etiqueta) between 1 and 60),
+  tipo        text not null default 'version' check (tipo in ('referencia','version')), -- referencia = maqueta / rough mix / mix del cliente
+  etiqueta    text not null check (char_length(etiqueta) between 1 and 60),       -- libre: v1, v2, Rough mix, Máster v2…
   ruta        text not null unique,           -- ruta dentro del bucket privado
   archivo     text not null,                  -- nombre original
   mime        text,
   bytes       bigint,
   duracion    real,
   picos       jsonb,                          -- forma de onda precalculada
+  lufs        real,                           -- sonoridad integrada (para igualar nivel)
+  pico_db     real,                           -- pico de muestra en dBFS
   notas       text check (char_length(notas) <= 2000),
   creado      timestamptz not null default now()
 );

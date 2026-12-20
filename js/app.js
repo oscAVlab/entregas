@@ -4,7 +4,9 @@
   "use strict";
   const CFG = window.ENTREGAS;
   const $ = (s, r = document) => r.querySelector(s);
-  const FASES = { produ: "Produ", mix: "Mix", master: "Máster" };
+  const SERVICIOS = { produ: "Producción", mix: "Mezcla", master: "Máster" };
+  const REFERENCIA = { produ: "Maqueta", mix: "Rough mix", master: "Mix" }; // nombre típico de la referencia según el servicio
+  const TIPOS = { version: "Versión", referencia: "Referencia" };
 
   // ---------- estado ----------
   const S = {
@@ -17,6 +19,8 @@
     activa: null,          // id de la canción activa
     sel: {},               // cancionId → versionId
     todas: false,
+    igualar: localStorage.getItem("ent.igualar") === "1",
+    prev: {},              // cancionId → versión anterior (para A/B)
     tComentario: 0,
     abiertas: new Set(JSON.parse(localStorage.getItem("ent.carpetas") || "[]")),
   };
@@ -130,7 +134,8 @@
     const nav = $("#arbol");
     nav.replaceChildren();
     const item = (p) => h("a", { class: "proy" + (p.id === S.proyectoId ? " activo" : ""), href: `#/p/${p.id}` },
-      h("span", { class: "nombre" }, p.nombre), p.cliente ? h("span", { class: "cliente" }, p.cliente) : null);
+      h("span", { class: "nombre" }, p.nombre),
+      h("span", { class: "cliente" }, [SERVICIOS[p.servicio], p.cliente].filter(Boolean).join(" · ")));
     for (const c of S.arbol.carpetas) {
       const abierta = S.abiertas.has(c.id);
       const dentro = S.arbol.proyectos.filter((p) => p.carpeta_id === c.id);
@@ -165,6 +170,7 @@
     return [
       { n: "nombre", e: "Nombre del proyecto", v: p.nombre, req: true },
       { n: "cliente", e: "Cliente / artista", v: p.cliente },
+      { n: "servicio", e: "Servicio", t: "select", v: p.servicio || "mix", op: Object.entries(SERVICIOS) },
       { n: "carpeta_id", e: "Carpeta", t: "select", v: p.carpeta_id || "", op: [["", "Sin carpeta"], ...S.arbol.carpetas.map((c) => [c.id, c.nombre])] },
       { n: "bpm", e: "BPM (para exportar a Live)", t: "number", v: p.bpm ?? 120, min: 20, max: 400, step: "0.01" },
       { n: "notas", e: "Notas para el cliente", t: "textarea", v: p.notas },
@@ -258,7 +264,8 @@
     $("#ruta").textContent = p.nombre;
     document.title = `${p.nombre} · Entregas`;
     $("#p-nombre").textContent = p.nombre;
-    const meta = [p.cliente, `${d.canciones.length} ${d.canciones.length === 1 ? "canción" : "canciones"}`];
+    document.body.dataset.servicio = p.servicio || "mix";
+    const meta = [SERVICIOS[p.servicio], p.cliente, `${d.canciones.length} ${d.canciones.length === 1 ? "canción" : "canciones"}`];
     if (S.modo === "cliente" && d.enlace?.caduca) meta.push("disponible hasta " + new Date(d.enlace.caduca).toLocaleDateString("es-ES"));
     $("#p-meta").textContent = meta.filter(Boolean).join(" · ");
     $("#p-notas").hidden = !p.notas;
@@ -281,8 +288,8 @@
 
     const selector = h("div", { class: "selector", role: "tablist" },
       vs.map((x, i) => h("button", {
-        class: `tecla version fase-${x.fase}` + (x.id === S.sel[c.id] ? " sel" : ""), role: "tab",
-        title: `${FASES[x.fase]} · ${x.archivo}` + (i < 9 ? ` (tecla ${i + 1})` : ""),
+        class: `tecla version tipo-${x.tipo}` + (x.id === S.sel[c.id] ? " sel" : ""), role: "tab",
+        title: `${TIPOS[x.tipo]} · ${x.archivo}` + (x.lufs != null ? ` · ${x.lufs.toFixed(1)} LUFS` : "") + (i < 9 ? ` (tecla ${i + 1})` : ""),
         onclick: () => elegirVersion(c.id, x.id),
       }, h("span", { class: "led" }), x.etiqueta)));
 
@@ -302,10 +309,12 @@
     });
 
     const info = v ? h("div", { class: "info" },
-      h("span", { class: "fase-txt" }, FASES[v.fase]),
+      v.tipo === "referencia" ? h("span", { class: "fase-txt" }, "Referencia") : null,
       h("span", null, v.archivo),
       v.bytes ? h("span", null, fmtBytes(v.bytes)) : null,
       v.duracion ? h("span", null, fmtT(v.duracion, false)) : null,
+      v.lufs != null ? h("span", { class: "lufs", title: "Sonoridad integrada y pico de muestra" }, `${v.lufs.toFixed(1)} LUFS · pico ${v.pico_db?.toFixed(1) ?? "?"} dBFS`) : null,
+      gananciaDe(v) < 0.999 && S.igualar ? h("span", { class: "lufs on" }, `igualado ${(20 * Math.log10(gananciaDe(v))).toFixed(1)} dB`) : null,
       h("span", null, fmtFecha(v.creado)),
       v.notas ? h("span", { class: "notas-v" }, v.notas) : null,
       h("span", { class: "hueco" }),
@@ -408,13 +417,50 @@
     if (!a) {
       a = new Audio();
       a.preload = "metadata";
+      a.crossOrigin = "anonymous"; // necesario para pasar por Web Audio (ganancia de igualado)
       a.src = v.url || "";
       a.addEventListener("loadedmetadata", () => { if (!v.duracion) { v.duracion = a.duration; pintarMarcas(v.cancion_id); } });
       a.addEventListener("ended", () => { if (sonando === v.id) { sonando = null; actualizarTransporte(); } });
       a.addEventListener("error", () => { if (a.src && sonando === v.id) { estado("El enlace de audio caducó, recargando…", true); recargar(); } });
       audios.set(v.id, a);
+      try {
+        ctxAudio ||= new (window.AudioContext || window.webkitAudioContext)();
+        const g = ctxAudio.createGain();
+        ctxAudio.createMediaElementSource(a).connect(g).connect(ctxAudio.destination);
+        ganancias.set(v.id, g);
+        g.gain.value = S.igualar ? gananciaDe(v) : 1;
+      } catch { /* sin Web Audio: suena sin igualar */ }
     }
     return a;
+  }
+
+  // ---------- igualar nivel ----------
+  // Baja las versiones más fuertes hasta la más suave de la canción (nunca sube: sin riesgo de clip).
+  let ctxAudio = null;
+  const ganancias = new Map(); // versionId → GainNode
+  function gananciaDe(v) {
+    if (v?.lufs == null) return 1;
+    const otras = S.datos.versionesDe(v.cancion_id).filter((x) => x.lufs != null);
+    const ref = Math.min(...otras.map((x) => x.lufs));
+    return Math.min(1, Math.pow(10, (ref - v.lufs) / 20));
+  }
+  function aplicarNiveles() {
+    for (const [id, g] of ganancias) {
+      const v = S.datos?.versiones.find((x) => x.id === id);
+      if (v) g.gain.setTargetAtTime(S.igualar ? gananciaDe(v) : 1, ctxAudio.currentTime, 0.015);
+    }
+  }
+  function alternarIgualar() {
+    S.igualar = !S.igualar;
+    localStorage.setItem("ent.igualar", S.igualar ? "1" : "0");
+    aplicarNiveles();
+    if (S.activa) { const c = S.datos.canciones.find((x) => x.id === S.activa); const el = cancionEl(c.id); el.replaceWith(pintarCancion(c)); requestAnimationFrame(() => dibujarCancion(c)); }
+    estado(S.igualar ? "Nivel igualado entre versiones" : "Nivel original");
+    actualizarTransporte();
+  }
+  function alternarAB() {
+    const cid = S.activa, p = S.prev[cid];
+    if (cid && p && S.datos.versiones.some((x) => x.id === p)) elegirVersion(cid, p);
   }
 
   function activar(cid) {
@@ -438,6 +484,7 @@
     const t = viejo ? audioDe(viejo).currentTime : 0;
     const seguia = sonando && sonando === viejo?.id;
     if (viejo) audioDe(viejo).pause();
+    if (viejo) S.prev[cid] = viejo.id;
     S.sel[cid] = vid;
     activar(cid);
     const nuevo = versionSel(cid);
@@ -462,6 +509,7 @@
     else {
       for (const [id, x] of audios) if (id !== v.id) x.pause();
       sonando = v.id;
+      ctxAudio?.resume();
       a.play().catch((e) => { sonando = null; estado("No se pudo reproducir: " + e.message, true); actualizarTransporte(); });
       bucle();
     }
@@ -476,7 +524,7 @@
     if (a.readyState >= 1) fijar(); else { a.preload = "auto"; a.addEventListener("loadedmetadata", fijar, { once: true }); a.load(); }
   }
 
-  function pararTodo() { for (const a of audios.values()) a.pause(); audios.clear(); sonando = null; cancelAnimationFrame(raf); }
+  function pararTodo() { for (const a of audios.values()) a.pause(); audios.clear(); ganancias.clear(); sonando = null; cancelAnimationFrame(raf); }
 
   function bucle() {
     cancelAnimationFrame(raf);
@@ -512,8 +560,9 @@
     const c = S.datos?.canciones.find((x) => x.id === S.activa);
     const v = c ? versionSel(c.id) : null;
     $("#t-cancion").textContent = c ? c.nombre : "—";
-    $("#t-version").textContent = v ? `${v.etiqueta} · ${FASES[v.fase]}` : "";
-    $("#t-version").className = "t-version" + (v ? " fase-" + v.fase : "");
+    $("#t-version").textContent = v ? v.etiqueta + (v.tipo === "referencia" ? " · referencia" : "") : "";
+    $("#t-igualar").classList.toggle("on", S.igualar);
+    $("#t-ab").disabled = !(c && S.prev[c.id] && S.datos.versiones.some((x) => x.id === S.prev[c.id]));
     $("#t-play").classList.toggle("on", !!sonando);
     document.querySelectorAll(".cancion-cab .redonda").forEach((b) => b.classList.toggle("on", !!sonando && b.closest(".cancion").dataset.id === S.activa));
     actualizarReloj();
@@ -521,6 +570,8 @@
   }
 
   $("#t-play").addEventListener("click", alternar);
+  $("#t-ab").addEventListener("click", alternarAB);
+  $("#t-igualar").addEventListener("click", alternarIgualar);
   $("#t-atras").addEventListener("click", () => { const a = audioActual(); if (a) saltar(a.currentTime - 5); });
   $("#t-adelante").addEventListener("click", () => { const a = audioActual(); if (a) saltar(a.currentTime + 5); });
 
@@ -534,6 +585,8 @@
       const v = S.datos.versionesDe(S.activa)[Number(ev.key) - 1];
       if (v) elegirVersion(S.activa, v.id);
     } else if (ev.key === "c" || ev.key === "C") { ev.preventDefault(); prepararComentario(); }
+    else if (ev.key === "a" || ev.key === "A") alternarAB();
+    else if (ev.key === "l" || ev.key === "L") alternarIgualar();
     else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       const cs = S.datos.canciones, i = cs.findIndex((c) => c.id === S.activa);
       const j = Math.max(0, Math.min(cs.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1)));
@@ -592,7 +645,7 @@
       lista.append(h("li", { class: "com" + (x.es_dueno ? " dueno" : "") + (x.resuelto ? " resuelto" : "") + (x.privado ? " privado" : ""), dataset: { id: x.id } },
         h("button", { class: "t", onclick: () => { if (ver && ver.id !== S.sel[S.activa]) elegirVersion(S.activa, ver.id); saltar(x.t); } }, fmtT(x.t, false)),
         h("div", { class: "cuerpo" },
-          h("div", { class: "quien" }, h("b", null, x.autor), S.todas && ver ? h("span", { class: "chip-v fase-" + ver.fase }, ver.etiqueta) : null,
+          h("div", { class: "quien" }, h("b", null, x.autor), S.todas && ver ? h("span", { class: "chip-v tipo-" + ver.tipo }, ver.etiqueta) : null,
             x.privado ? h("span", { class: "chip-v" }, "interna") : null, h("span", { class: "cuando" }, fmtFecha(x.creado))),
           h("p", null, x.texto),
           S.modo === "dueno" ? h("div", { class: "acc" },
@@ -661,7 +714,7 @@
   async function editarVersion(v) {
     const r = await pedir("Editar versión", [
       { n: "etiqueta", e: "Nombre de la versión", v: v.etiqueta, req: true },
-      { n: "fase", e: "Fase", t: "select", v: v.fase, op: Object.entries(FASES) },
+      { n: "tipo", e: "Tipo", t: "select", v: v.tipo, op: [["version", "Versión (v1, v2…)"], ["referencia", `Referencia (${REFERENCIA[S.datos.proyecto.servicio] || "maqueta / rough mix"})`]] },
       { n: "notas", e: "Notas de la versión", t: "textarea", v: v.notas },
       { n: "borrar", e: "Borrar esta versión y su audio", t: "checkbox" },
     ]);
@@ -679,21 +732,23 @@
     if (!mime || !mime.startsWith("audio/")) return estado("Eso no parece un audio", true);
     if (archivo.size > CFG.maxMB * 1048576) return estado(`Pasa de ${CFG.maxMB} MB. Exporta FLAC o MP3 320 para la escucha.`, true);
     const vs = S.datos.versionesDe(c.id);
-    const faseSug = vs.length ? vs[vs.length - 1].fase : "mix";
+    const serv = S.datos.proyecto.servicio || "mix";
+    const nV = vs.filter((x) => x.tipo === "version").length + 1;
+    const tipoSug = vs.length ? "version" : "referencia";
     const r = await pedir(`Nueva versión · ${c.nombre}`, [
-      { n: "fase", e: "Fase", t: "select", v: faseSug, op: Object.entries(FASES) },
-      { n: "etiqueta", e: "Nombre de la versión (vacío = automático)", ph: `${FASES[faseSug]} ${vs.filter((x) => x.fase === faseSug).length + 1}` },
+      { n: "tipo", e: "Tipo", t: "select", v: tipoSug, op: [["version", `Versión (v${nV})`], ["referencia", `Referencia (${REFERENCIA[serv]})`]] },
+      { n: "etiqueta", e: `Nombre (vacío = «v${nV}» o «${REFERENCIA[serv]}»)`, ph: tipoSug === "version" ? `v${nV}` : REFERENCIA[serv] },
       { n: "notas", e: "Notas (qué cambió)", t: "textarea" },
     ], archivo.name);
     if (!r) return;
-    if (!r.etiqueta) r.etiqueta = `${FASES[r.fase]} ${vs.filter((x) => x.fase === r.fase).length + 1}`;
+    if (!r.etiqueta) r.etiqueta = r.tipo === "version" ? `v${nV}` : REFERENCIA[serv];
     try {
       estado("Analizando forma de onda…");
-      const { picos, duracion } = await analizar(archivo);
+      const { picos, duracion, lufs, pico_db } = await analizar(archivo);
       estado("Preparando subida…");
       const prep = await api("preparar_subida", { cancion_id: c.id, archivo: archivo.name, mime, bytes: archivo.size });
       await subirPut(prep.url, archivo, mime, (p) => estado(`Subiendo ${archivo.name} · ${Math.round(p * 100)} %`));
-      await api("confirmar_version", { cancion_id: c.id, ruta: prep.ruta, archivo: archivo.name, mime, bytes: archivo.size, duracion, picos, ...r });
+      await api("confirmar_version", { cancion_id: c.id, ruta: prep.ruta, archivo: archivo.name, mime, bytes: archivo.size, duracion, picos, lufs, pico_db, ...r });
       estado("Versión subida");
       await abrirProyecto(S.proyectoId);
     } catch (e) { estado(e.message, true); }
@@ -714,23 +769,53 @@
 
   async function analizar(archivo) {
     const N = 1600;
+    let buf;
     try {
-      const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 2, 44100);
-      const buf = await ctx.decodeAudioData(await archivo.arrayBuffer());
-      const canales = Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i));
-      const len = buf.length, bloque = Math.max(1, Math.floor(len / N));
-      const picos = [];
-            for (let i = 0; i < N; i++) {
-        let mn = 0, mx = 0;
-        const a = i * bloque, b = Math.min(len, a + bloque);
-        for (const ch of canales) for (let k = a; k < b; k += 4) { const s = ch[k]; if (s < mn) mn = s; if (s > mx) mx = s; }
-        picos.push(mn, mx);
-      }
-// escala real (sin normalizar) para que se vea la diferencia de nivel entre mix y máster
-      return { picos: picos.map((x) => Math.round(x * 127)), duracion: buf.duration };
+      const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 2, 48000);
+      buf = await ctx.decodeAudioData(await archivo.arrayBuffer());
     } catch {
-      return { picos: null, duracion: null }; // el navegador no decodifica este formato: se sube igual
+      return { picos: null, duracion: null, lufs: null, pico_db: null }; // formato no decodificable: se sube igual
     }
+    const canales = Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i));
+    const len = buf.length, bloque = Math.max(1, Math.floor(len / N));
+    const picos = [];
+    for (let i = 0; i < N; i++) {
+      let mn = 0, mx = 0;
+      const a = i * bloque, b = Math.min(len, a + bloque);
+      for (const ch of canales) for (let k = a; k < b; k += 4) { const x = ch[k]; if (x < mn) mn = x; if (x > mx) mx = x; }
+      picos.push(Math.round(mn * 127), Math.round(mx * 127)); // escala real: se ve la diferencia de nivel
+    }
+    let pico = 0;
+    for (const ch of canales) for (let k = 0; k < len; k++) { const x = Math.abs(ch[k]); if (x > pico) pico = x; }
+    let lufs = null;
+    try { lufs = await sonoridad(buf); } catch { /* sin medida */ }
+    return { picos, duracion: buf.duration, lufs, pico_db: pico > 0 ? 20 * Math.log10(pico) : null };
+  }
+
+  // Sonoridad integrada ITU-R BS.1770 (filtro K + bloques de 400 ms con 75 % de solape + puertas −70 / −10).
+  async function sonoridad(buf) {
+    const nc = Math.min(2, buf.numberOfChannels), sr = buf.sampleRate;
+    const off = new OfflineAudioContext(nc, buf.length, sr);
+    const src = off.createBufferSource(); src.buffer = buf;
+    const shelf = off.createBiquadFilter(); shelf.type = "highshelf"; shelf.frequency.value = 1681.97; shelf.gain.value = 4.0;
+    const hp = off.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 38.13; hp.Q.value = 0.5;
+    src.connect(shelf).connect(hp).connect(off.destination); src.start();
+    const k = await off.startRendering();
+    const paso = Math.round(0.1 * sr), nPasos = Math.floor(k.length / paso);
+    const e = new Float64Array(nPasos); // energía por tramo de 100 ms, sumada en canales
+    for (let c = 0; c < nc; c++) {
+      const d = k.getChannelData(c);
+      for (let p = 0; p < nPasos; p++) { let s = 0; for (let i = p * paso, f = i + paso; i < f; i++) s += d[i] * d[i]; e[p] += s; }
+    }
+    const bloques = [];
+    for (let p = 0; p + 4 <= nPasos; p++) bloques.push((e[p] + e[p + 1] + e[p + 2] + e[p + 3]) / (4 * paso));
+    const L = (z) => -0.691 + 10 * Math.log10(z);
+    const media = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const abs = bloques.filter((z) => z > 0 && L(z) > -70);
+    if (!abs.length) return null;
+    const umbral = L(media(abs)) - 10;
+    const rel = abs.filter((z) => L(z) > umbral);
+    return rel.length ? Math.round(L(media(rel)) * 10) / 10 : null;
   }
 
   // ---------- compartir ----------
@@ -791,10 +876,10 @@
   function exportarCsv(c) {
     const vs = S.datos.versionesDe(c.id);
     const etq = new Map(vs.map((v) => [v.id, v]));
-    const filas = [["Tiempo", "Segundos", "Versión", "Fase", "Autor", "Comentario", "Estado", "Fecha"]];
+    const filas = [["Tiempo", "Segundos", "Versión", "Tipo", "Autor", "Comentario", "Estado", "Fecha"]];
     S.datos.comentarios.filter((x) => etq.has(x.version_id)).sort((a, b) => a.t - b.t).forEach((x) => {
       const v = etq.get(x.version_id);
-      filas.push([fmtT(x.t), x.t.toFixed(2), v.etiqueta, FASES[v.fase], x.autor, x.texto, x.resuelto ? "hecho" : "pendiente", new Date(x.creado).toISOString()]);
+      filas.push([fmtT(x.t), x.t.toFixed(2), v.etiqueta, TIPOS[v.tipo], x.autor, x.texto, x.resuelto ? "hecho" : "pendiente", new Date(x.creado).toISOString()]);
     });
     Exportar.descargar(`${nombreArchivo(c.nombre)} - comentarios.csv`, Exportar.csv(filas), "text/csv;charset=utf-8");
   }
