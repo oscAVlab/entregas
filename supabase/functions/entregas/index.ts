@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas · Edge Function "entregas" v0.2
+// osc[AV]lab Entregas · Edge Function "entregas" v0.3
 // Única puerta entre la web (GitHub Pages) y Supabase.
 // - La web NO lleva ninguna clave: habla solo con esta función.
 // - La service role vive aquí (variable de entorno del servidor, nunca en el repo).
@@ -11,6 +11,7 @@ const URL_SB = Deno.env.get("SUPABASE_URL")!;
 const SERVICIO = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 const BUCKET = "entregas";
+const WEB = Deno.env.get("ENTREGAS_WEB") ?? "https://oscavlab.github.io/entregas/";
 const MAX_MB = Number(Deno.env.get("ENTREGAS_MAX_MB") ?? "50"); // plan gratis = 50 MB por archivo
 const ORIGENES = (Deno.env.get("ENTREGAS_ORIGENES") ??
   "https://oscavlab.github.io,http://localhost:8080,http://127.0.0.1:8080").split(",");
@@ -245,6 +246,25 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
     const { data, error } = await authPublico().auth.refreshSession({ refresh_token: String(b.refresh ?? "") });
     if (error || !data.session) throw new Fallo(401, "Sesión caducada");
     return sesion(data.session);
+  },
+  async recuperar({ b, ip }) {
+    await limite(`recup:${ip}`, 3, 3600);
+    const email = texto(b.email, 200, true)!;
+    // Respuesta siempre igual, exista o no la cuenta (no revela emails).
+    await authPublico().auth.resetPasswordForEmail(email, { redirectTo: WEB });
+    return { ok: true };
+  },
+  async nueva_clave({ b, ip }) {
+    await limite(`nueva:${ip}`, 6, 3600);
+    const { data, error } = await db.auth.getUser(String(b.acceso ?? ""));
+    if (error || !data.user) throw new Fallo(401, "El enlace del email caducó. Pide otro.");
+    const ok = q(await db.from("ent_duenos").select("user_id").eq("user_id", data.user.id).maybeSingle());
+    if (!ok) throw new Fallo(403, "Esta cuenta no tiene acceso al panel");
+    const clave = String(b.clave ?? "");
+    if (clave.length < 10) throw new Fallo(400, "La contraseña debe tener al menos 10 caracteres");
+    const r = await db.auth.admin.updateUserById(data.user.id, { password: clave });
+    if (r.error) throw new Fallo(400, "No se pudo cambiar: " + r.error.message);
+    return { ok: true };
   },
   async compartido({ b, ip }) {
     await limite(`ver:${ip}`, 60, 60);

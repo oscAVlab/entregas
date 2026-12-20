@@ -89,7 +89,22 @@
   }
 
   // ---------- router ----------
+  let accesoRecuperacion = null;
   async function ruta() {
+    // Vuelta desde el email de recuperación: #access_token=…&type=recovery (o #error=…)
+    if (/(^#|&)type=recovery(&|$)/.test(location.hash) || /(^#|&)error_code=/.test(location.hash)) {
+      const p = new URLSearchParams(location.hash.slice(1));
+      history.replaceState(null, "", location.pathname); // quita el token de la barra de direcciones
+      if (p.get("access_token")) {
+        accesoRecuperacion = p.get("access_token");
+        mostrarVista("vista-nueva");
+        $("#form-nueva [name=clave]").focus();
+        return;
+      }
+      mostrarLogin();
+      $("#login-error").textContent = "El enlace del email no es válido o caducó. Pide otro.";
+      return;
+    }
     const hsh = location.hash;
     const mC = hsh.match(/^#\/c\/([A-Za-z0-9_-]{30,60})$/);
     pararTodo();
@@ -121,6 +136,26 @@
       ev.target.reset();
       ruta();
     } catch (e) { $("#login-error").textContent = e.message; }
+  });
+  $("#btn-olvido").addEventListener("click", async () => {
+    const email = $("#form-login [name=email]").value.trim();
+    if (!email) { $("#login-error").textContent = "Escribe tu email arriba y vuelve a pulsar."; return; }
+    try {
+      await llamar("recuperar", { email });
+      $("#login-error").textContent = "Si el email es correcto, te llegará un enlace para poner una contraseña nueva.";
+    } catch (e) { $("#login-error").textContent = e.message; }
+  });
+  $("#form-nueva").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    if (f.get("clave") !== f.get("clave2")) { $("#nueva-error").textContent = "No coinciden."; return; }
+    try {
+      await llamar("nueva_clave", { acceso: accesoRecuperacion, clave: f.get("clave") });
+      accesoRecuperacion = null;
+      ev.target.reset();
+      mostrarLogin();
+      $("#login-error").textContent = "Contraseña cambiada. Ya puedes entrar.";
+    } catch (e) { $("#nueva-error").textContent = e.message; }
   });
   $("#btn-salir").addEventListener("click", () => { guardarSesion(null); location.hash = "#/"; ruta(); });
 

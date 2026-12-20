@@ -28,7 +28,20 @@
     <label>Email<input type="email" name="email" required autocomplete="username"></label>
     <label>Contraseña<input type="password" name="clave" required autocomplete="current-password"></label>
     <button class="tecla primaria" type="submit">Entrar</button>
+    <button class="enlace" type="button" id="btn-olvido">¿Olvidaste la contraseña?</button>
     <p class="aviso" id="login-error"></p>
+  </form>
+</section>
+
+<!-- Nueva contraseña (desde el email de recuperación) -->
+<section class="vista" id="vista-nueva" hidden>
+  <form class="caja-login" id="form-nueva">
+    <img src="img/marca.png" alt="" class="marca-grande">
+    <h1>Nueva contraseña</h1>
+    <label>Contraseña nueva (mínimo 10 caracteres)<input type="password" name="clave" required minlength="10" autocomplete="new-password"></label>
+    <label>Repítela<input type="password" name="clave2" required minlength="10" autocomplete="new-password"></label>
+    <button class="tecla primaria" type="submit">Guardar</button>
+    <p class="aviso" id="nueva-error"></p>
   </form>
 </section>
 
