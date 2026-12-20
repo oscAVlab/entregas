@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas · Edge Function "entregas" v0.3
+// osc[AV]lab Entregas · Edge Function "entregas" v0.4
 // Única puerta entre la web (GitHub Pages) y Supabase.
 // - La web NO lleva ninguna clave: habla solo con esta función.
 // - La service role vive aquí (variable de entorno del servidor, nunca en el repo).
@@ -12,7 +12,15 @@ const SERVICIO = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 const BUCKET = "entregas";
 const WEB = Deno.env.get("ENTREGAS_WEB") ?? "https://oscavlab.github.io/entregas/";
-const MAX_MB = Number(Deno.env.get("ENTREGAS_MAX_MB") ?? "50"); // plan gratis = 50 MB por archivo
+// Almacén de audios: Cloudflare R2 si están sus secretos (archivos de hasta 5 GB); si no, Supabase Storage.
+const R2 = {
+  cuenta: Deno.env.get("R2_ACCOUNT_ID") ?? "",
+  clave: Deno.env.get("R2_ACCESS_KEY_ID") ?? "",
+  secreto: Deno.env.get("R2_SECRET_ACCESS_KEY") ?? "",
+  bucket: Deno.env.get("R2_BUCKET") ?? "entregas",
+};
+const USA_R2 = !!(R2.cuenta && R2.clave && R2.secreto);
+const MAX_MB = Number(Deno.env.get("ENTREGAS_MAX_MB") ?? (USA_R2 ? "4900" : "50"));
 const ORIGENES = (Deno.env.get("ENTREGAS_ORIGENES") ??
   "https://oscavlab.github.io,http://localhost:8080,http://127.0.0.1:8080").split(",");
 
@@ -108,6 +116,58 @@ function q<T>(r: { data: T; error: unknown }): T {
   return r.data;
 }
 
+// ---------- Cloudflare R2 (S3 SigV4 con URLs prefirmadas, sin dependencias) ----------
+const enc = new TextEncoder();
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+const rfc3986 = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+async function hmac(clave: ArrayBuffer | Uint8Array, dato: string) {
+  const k = await crypto.subtle.importKey("raw", clave, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return crypto.subtle.sign("HMAC", k, enc.encode(dato));
+}
+async function r2Firmar(metodo: string, ruta: string, segundos: number, extra: Record<string, string> = {}) {
+  const host = `${R2.cuenta}.r2.cloudflarestorage.com`;
+  const camino = `/${R2.bucket}/${ruta.split("/").map(rfc3986).join("/")}`;
+  const ahora = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const dia = ahora.slice(0, 8);
+  const ambito = `${dia}/auto/s3/aws4_request`;
+  const params: Record<string, string> = {
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": `${R2.clave}/${ambito}`,
+    "X-Amz-Date": ahora,
+    "X-Amz-Expires": String(Math.min(segundos, 604800)),
+    "X-Amz-SignedHeaders": "host",
+    ...extra,
+  };
+  const consulta = Object.keys(params).sort().map((k) => `${rfc3986(k)}=${rfc3986(params[k])}`).join("&");
+  const canonica = [metodo, camino, consulta, `host:${host}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const aFirmar = ["AWS4-HMAC-SHA256", ahora, ambito, hex(await crypto.subtle.digest("SHA-256", enc.encode(canonica)))].join("\n");
+  let k = await hmac(enc.encode("AWS4" + R2.secreto), dia);
+  for (const p of ["auto", "s3", "aws4_request"]) k = await hmac(k, p);
+  return `https://${host}${camino}?${consulta}&X-Amz-Signature=${hex(await hmac(k, aFirmar))}`;
+}
+const disposicion = (nombre: string) => `attachment; filename*=UTF-8''${rfc3986(nombre)}`;
+
+// Operaciones de almacén independientes del proveedor
+async function urlEscucha(v: { ruta: string; almacen: string }) {
+  if (v.almacen === "r2") return r2Firmar("GET", v.ruta, 7200);
+  const r = await db.storage.from(BUCKET).createSignedUrl(v.ruta, 7200);
+  return r.data?.signedUrl ?? null;
+}
+async function urlDescarga(v: { ruta: string; almacen: string; archivo: string }) {
+  if (v.almacen === "r2") return r2Firmar("GET", v.ruta, 1800, { "response-content-disposition": disposicion(v.archivo) });
+  const r = await db.storage.from(BUCKET).createSignedUrl(v.ruta, 1800, { download: v.archivo });
+  return r.data?.signedUrl ?? null;
+}
+async function existe(ruta: string, almacen: string) {
+  if (almacen === "r2") return (await fetch(await r2Firmar("HEAD", ruta, 60), { method: "HEAD" })).ok;
+  return !(await db.storage.from(BUCKET).createSignedUrl(ruta, 10)).error;
+}
+async function borrarArchivos(vs: { ruta: string; almacen: string }[]) {
+  for (const v of vs.filter((x) => x.almacen === "r2")) await fetch(await r2Firmar("DELETE", v.ruta, 60), { method: "DELETE" }).catch(() => {});
+  const sb = vs.filter((x) => x.almacen !== "r2").map((x) => x.ruta);
+  for (let k = 0; k < sb.length; k += 100) await db.storage.from(BUCKET).remove(sb.slice(k, k + 100));
+}
+
 // ---------- sesión del dueño ----------
 async function dueno(req: Request): Promise<string> {
   const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
@@ -143,20 +203,13 @@ async function cargarProyecto(proyectoId: string, paraCliente: boolean, permiteD
   const canciones = q(await db.from("ent_canciones").select("id,nombre,bpm,orden,creado").eq("proyecto_id", proyectoId).order("orden").order("creado")) ?? [];
   const idsC = canciones.map((c: { id: string }) => c.id);
   const versiones = idsC.length
-    ? q(await db.from("ent_versiones").select("id,cancion_id,tipo,etiqueta,ruta,archivo,mime,bytes,duracion,picos,lufs,pico_db,notas,creado").in("cancion_id", idsC).order("creado")) ?? []
+    ? q(await db.from("ent_versiones").select("id,cancion_id,tipo,etiqueta,ruta,almacen,archivo,mime,bytes,duracion,picos,lufs,pico_db,notas,creado").in("cancion_id", idsC).order("creado")) ?? []
     : [];
-  // URLs firmadas (2 h) para escuchar; descarga solo si se permite.
-  if (versiones.length) {
-    const firmadas = q(await db.storage.from(BUCKET).createSignedUrls(versiones.map((v: { ruta: string }) => v.ruta), 7200)) ?? [];
-    const porRuta = new Map(firmadas.map((f: { path: string | null; signedUrl: string }) => [f.path, f.signedUrl]));
-    for (const v of versiones) {
-      v.url = porRuta.get(v.ruta) ?? null;
-      if (permiteDescarga) {
-        const d = await db.storage.from(BUCKET).createSignedUrl(v.ruta, 1800, { download: v.archivo });
-        v.descarga = d.data?.signedUrl ?? null;
-      }
-      delete v.ruta;
-    }
+  // URLs firmadas (2 h) para escuchar; descarga (30 min) solo si se permite.
+  for (const v of versiones) {
+    v.url = await urlEscucha(v);
+    if (permiteDescarga) v.descarga = await urlDescarga(v);
+    delete v.ruta; delete v.almacen;
   }
   const comentarios = await cargarComentarios(versiones.map((v: { id: string }) => v.id), paraCliente);
   return { proyecto, canciones, versiones, comentarios };
@@ -178,8 +231,7 @@ async function idsVersionesDeProyecto(proyectoId: string): Promise<string[]> {
 
 async function rutasDe(columna: "cancion_id" | "id", valores: string[]) {
   if (!valores.length) return [];
-  const v = q(await db.from("ent_versiones").select("ruta").in(columna, valores)) ?? [];
-  return v.map((x: { ruta: string }) => x.ruta);
+  return (q(await db.from("ent_versiones").select("ruta,almacen").in(columna, valores)) ?? []) as { ruta: string; almacen: string }[];
 }
 
 // ---------- campos permitidos por tipo ----------
@@ -301,6 +353,9 @@ function sesion(s: { access_token: string; refresh_token: string; expires_at?: n
 }
 
 const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> = {
+  async limites() {
+    return { maxMB: MAX_MB, almacen: USA_R2 ? "r2" : "sb" };
+  },
   async arbol() {
     const carpetas = q(await db.from("ent_carpetas").select("id,nombre,orden").order("orden").order("nombre")) ?? [];
     const proyectos = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,carpeta_id,creado").order("creado", { ascending: false })) ?? [];
@@ -331,7 +386,7 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
   async borrar({ b }) {
     const tipo = String(b.tipo);
     const i = id(b.id);
-    let rutas: string[] = [];
+    let rutas: { ruta: string; almacen: string }[] = [];
     if (tipo === "version") rutas = await rutasDe("id", [i]);
     else if (tipo === "cancion") rutas = await rutasDe("cancion_id", [i]);
     else if (tipo === "proyecto") {
@@ -340,7 +395,7 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
     } else if (tipo !== "carpeta" && tipo !== "comentario" && tipo !== "enlace") throw new Fallo(400, "Tipo no válido");
     const tabla = { version: "ent_versiones", cancion: "ent_canciones", proyecto: "ent_proyectos", carpeta: "ent_carpetas", comentario: "ent_comentarios", enlace: "ent_enlaces" }[tipo]!;
     q(await db.from(tabla).delete().eq("id", i));
-    for (let k = 0; k < rutas.length; k += 100) await db.storage.from(BUCKET).remove(rutas.slice(k, k + 100));
+    await borrarArchivos(rutas);
     return { ok: true };
   },
   async preparar_subida({ b, uid }) {
@@ -354,8 +409,9 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
     if (bytes > MAX_MB * 1024 * 1024) throw new Fallo(413, `El archivo pasa de ${MAX_MB} MB. Exporta FLAC o MP3 320 para escucha.`);
     const ext = (String(b.archivo ?? "").match(/\.([a-z0-9]{2,5})$/i)?.[1] ?? "audio").toLowerCase();
     const ruta = `${c.proyecto_id}/${cid}/${crypto.randomUUID()}.${ext}`;
+    if (USA_R2) return { ruta, url: await r2Firmar("PUT", ruta, 6 * 3600), almacen: "r2" };
     const s = q(await db.storage.from(BUCKET).createSignedUploadUrl(ruta));
-    return { ruta, url: s.signedUrl };
+    return { ruta, url: s.signedUrl, almacen: "sb" };
   },
   async confirmar_version({ b }) {
     const cid = id(b.cancion_id);
@@ -363,14 +419,14 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
     if (!c) throw new Fallo(404, "Canción no encontrada");
     const ruta = String(b.ruta ?? "");
     if (!ruta.startsWith(`${c.proyecto_id}/${cid}/`) || ruta.includes("..")) throw new Fallo(400, "Ruta no válida");
-    const existe = await db.storage.from(BUCKET).createSignedUrl(ruta, 10);
-    if (existe.error) throw new Fallo(400, "El archivo no llegó a subirse");
+    const almacen = b.almacen === "r2" && USA_R2 ? "r2" : "sb";
+    if (!(await existe(ruta, almacen))) throw new Fallo(400, "El archivo no llegó a subirse");
     const tipo = String(b.tipo ?? "version");
     if (!TIPOS.has(tipo)) throw new Fallo(400, "Tipo no válido");
     let picos = null;
     if (Array.isArray(b.picos) && b.picos.length <= 8000) picos = b.picos.map((x: unknown) => Math.max(-127, Math.min(127, Math.round(Number(x) || 0))));
     const fila = q(await db.from("ent_versiones").insert({
-      cancion_id: cid, tipo, etiqueta: texto(b.etiqueta, 60, true), ruta,
+      cancion_id: cid, tipo, etiqueta: texto(b.etiqueta, 60, true), ruta, almacen,
       archivo: texto(b.archivo, 200, true), mime: texto(b.mime, 60), bytes: numero(b.bytes, 0, 5e9),
       duracion: numero(b.duracion, 0, 86400), picos,
       lufs: numero(b.lufs, -120, 10), pico_db: numero(b.pico_db, -200, 30), notas: texto(b.notas, 2000),

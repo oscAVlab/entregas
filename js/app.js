@@ -765,7 +765,8 @@
     const ext = (archivo.name.match(/\.([a-z0-9]+)$/i)?.[1] || "").toLowerCase();
     const mime = MIME_EXT[ext] || archivo.type;
     if (!mime || !mime.startsWith("audio/")) return estado("Eso no parece un audio", true);
-    if (archivo.size > CFG.maxMB * 1048576) return estado(`Pasa de ${CFG.maxMB} MB. Exporta FLAC o MP3 320 para la escucha.`, true);
+    if (!S.limites) S.limites = await api("limites").catch(() => ({ maxMB: CFG.maxMB }));
+    if (archivo.size > S.limites.maxMB * 1048576) return estado(`Pasa del máximo de ${S.limites.maxMB} MB por archivo.`, true);
     const vs = S.datos.versionesDe(c.id);
     const serv = S.datos.proyecto.servicio || "mix";
     const nV = vs.filter((x) => x.tipo === "version").length + 1;
@@ -783,7 +784,7 @@
       estado("Preparando subida…");
       const prep = await api("preparar_subida", { cancion_id: c.id, archivo: archivo.name, mime, bytes: archivo.size });
       await subirPut(prep.url, archivo, mime, (p) => estado(`Subiendo ${archivo.name} · ${Math.round(p * 100)} %`));
-      await api("confirmar_version", { cancion_id: c.id, ruta: prep.ruta, archivo: archivo.name, mime, bytes: archivo.size, duracion, picos, lufs, pico_db, ...r });
+      await api("confirmar_version", { cancion_id: c.id, ruta: prep.ruta, almacen: prep.almacen, archivo: archivo.name, mime, bytes: archivo.size, duracion, picos, lufs, pico_db, ...r });
       estado("Versión subida");
       await abrirProyecto(S.proyectoId);
     } catch (e) { estado(e.message, true); }

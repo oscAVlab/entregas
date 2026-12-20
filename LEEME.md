@@ -37,6 +37,15 @@ Web privada para entregar y revisar versiones de producción, mezcla y máster c
 
 Entra con el mismo email y contraseña de tu cuenta de Supabase «Tools» (la que usas en EUCL).
 
+## Audios grandes: Cloudflare R2 (v0.4)
+
+Si la función tiene los secretos de R2, los audios nuevos van a R2 (hasta ~5 GB por archivo, 10 GB gratis, sin coste por descarga). Si no, siguen en Supabase Storage (50 MB).
+
+1. Cloudflare → R2 → crear bucket `entregas` (privado, sin dominio público).
+2. Bucket → Settings → CORS policy → pegar `supabase/r2-cors.json`.
+3. R2 → Manage API tokens → Create API token → permiso *Object Read & Write*, solo el bucket `entregas`. Copia Access Key ID, Secret Access Key y tu Account ID.
+4. Supabase → Edge Functions → Secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`.
+
 ## Límites del plan gratis
 
 - 1 GB de almacenamiento y 50 MB por archivo. Un WAV estéreo 24/48 de 5 min pesa ~86 MB: para escucha sube **FLAC** (~50–60 %) o **MP3 320**. Si se queda corto: Supabase Pro (100 GB) o mover los audios a Cloudflare R2.

@@ -45,6 +45,7 @@ create table if not exists public.ent_versiones (
   tipo        text not null default 'version' check (tipo in ('referencia','version')), -- referencia = maqueta / rough mix / mix del cliente
   etiqueta    text not null check (char_length(etiqueta) between 1 and 60),       -- libre: v1, v2, Rough mix, Máster v2…
   ruta        text not null unique,           -- ruta dentro del bucket privado
+  almacen     text not null default 'sb' check (almacen in ('sb','r2')), -- Supabase Storage o Cloudflare R2
   archivo     text not null,                  -- nombre original
   mime        text,
   bytes       bigint,
@@ -151,3 +152,6 @@ on conflict do nothing;
 
 -- Comprobación: debe salir 1 fila con tu email.
 select u.email, d.creado from public.ent_duenos d join auth.users u on u.id = d.user_id;
+
+-- v0.4 (si ya tenías la tabla): almacén por versión
+alter table public.ent_versiones add column if not exists almacen text not null default 'sb' check (almacen in ('sb','r2'));

@@ -1,0 +1,9 @@
+[
+  {
+    "AllowedOrigins": ["https://oscavlab.github.io"],
+    "AllowedMethods": ["GET", "PUT", "HEAD"],
+    "AllowedHeaders": ["content-type", "range"],
+    "ExposeHeaders": ["content-length", "content-range", "etag"],
+    "MaxAgeSeconds": 3600
+  }
+]
