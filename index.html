@@ -76,14 +76,16 @@
 
   <main class="principal" id="principal">
     <div class="vacio" id="sin-proyecto">Elige un proyecto o crea uno nuevo.</div>
-    <div id="proyecto" hidden>
+
+    <!-- Lista de canciones del proyecto -->
+    <div id="vista-lista" hidden>
       <div class="proyecto-cab">
         <div>
           <h2 id="p-nombre"></h2>
           <div class="meta" id="p-meta"></div>
         </div>
         <span class="hueco"></span>
-        <div class="acciones" id="p-acciones">
+        <div class="acciones solo-dueno">
           <button class="tecla" id="btn-nueva-cancion">+ Canción</button>
           <button class="tecla" id="btn-compartir">Compartir</button>
           <button class="tecla" id="btn-editar-proyecto">Editar</button>
@@ -92,25 +94,52 @@
       <p class="notas-proyecto" id="p-notas" hidden></p>
       <div id="canciones"></div>
     </div>
-  </main>
 
-  <aside class="comentarios" id="panel-comentarios">
-    <div class="bloque-cab">
-      <span id="c-titulo">Comentarios</span>
-      <span class="hueco"></span>
-      <label class="interruptor"><input type="checkbox" id="c-todas"> todas las versiones</label>
-    </div>
-    <ol class="lista-com" id="c-lista"></ol>
-    <form class="escribir" id="form-comentar">
-      <div class="fila">
-        <button type="button" class="tecla mini tiempo-chip" id="c-tiempo" title="Comentario en este punto (tecla C)">0:00</button>
-        <input type="text" id="c-autor" maxlength="60" placeholder="Tu nombre" autocomplete="name">
-        <label class="interruptor solo-dueno" title="Nota interna: el cliente no la ve"><input type="checkbox" id="c-privado"> interna</label>
+    <!-- Una canción: versiones, onda y comentarios -->
+    <div id="vista-track" hidden>
+      <div class="track-cab">
+        <a class="tecla mini fantasma" id="t-volver" href="#">← Canciones</a>
+        <div class="track-titulos">
+          <span class="track-proy" id="tr-proy"></span>
+          <h2 id="tr-nombre"></h2>
+        </div>
+        <span class="hueco"></span>
+        <div class="acciones">
+          <button class="tecla mini solo-dueno" id="tr-exportar" title="Marcas de los comentarios en min:seg (texto, Audacity, CSV o MIDI)">Exportar marcas</button>
+          <button class="tecla mini fantasma solo-dueno" id="tr-editar">editar</button>
+        </div>
       </div>
-      <textarea id="c-texto" maxlength="2000" rows="3" placeholder="Escribe un comentario en este punto…"></textarea>
-      <button class="tecla primaria" type="submit">Comentar</button>
-    </form>
-  </aside>
+
+      <ol class="versiones" id="versiones"></ol>
+
+      <div class="onda grande" id="onda-track">
+        <canvas class="base"></canvas>
+        <div class="progreso"><canvas class="lleno"></canvas></div>
+        <div class="cabezal"></div>
+        <div class="marcas"></div>
+      </div>
+
+      <form class="escribir" id="form-comentar">
+        <textarea id="c-texto" maxlength="2000" rows="2" placeholder="Deja un comentario… (Enter lo publica en el punto actual)"></textarea>
+        <div class="fila">
+          <button type="button" class="chip-tiempo" id="c-tiempo" title="Pulsa para fijar este punto; si no, se usa el punto que suena al pulsar Enter"><span class="reloj"></span><span id="c-tiempo-txt">0:00</span></button>
+          <span class="firma" id="c-firma"></span>
+          <span class="hueco"></span>
+          <label class="interruptor solo-dueno" title="Nota interna: el cliente no la ve"><input type="checkbox" id="c-privado"> interna</label>
+          <button class="tecla primaria mini" type="submit" title="Publicar en el punto actual (Enter)">Enviar ↵</button>
+        </div>
+      </form>
+
+      <div class="lista-cab">
+        <span id="c-cuenta"></span>
+        <span class="hueco"></span>
+        <input type="search" id="c-buscar" placeholder="Buscar" autocomplete="off">
+        <label class="interruptor"><input type="checkbox" id="c-todas"> todas las versiones</label>
+        <button class="tecla mini" id="c-orden" title="Ordenar">por tiempo</button>
+      </div>
+      <ol class="lista-com" id="c-lista"></ol>
+    </div>
+  </main>
 </section>
 
 <!-- Transporte -->
@@ -129,7 +158,7 @@
     <span class="t-version" id="t-version"></span>
   </div>
   <span class="hueco"></span>
-  <span class="ayuda-teclas">espacio · ← → · 1–9 versión · A anterior · L nivel · C comentar</span>
+  <span class="ayuda-teclas">espacio · ← → · ↑ ↓ versión · A anterior · L nivel · C comentar</span>
 </footer>
 
 <!-- Diálogos -->

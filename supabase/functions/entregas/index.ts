@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas · Edge Function "entregas" v0.4
+// osc[AV]lab Entregas · Edge Function "entregas" v0.5
 // Única puerta entre la web (GitHub Pages) y Supabase.
 // - La web NO lleva ninguna clave: habla solo con esta función.
 // - La service role vive aquí (variable de entorno del servidor, nunca en el repo).
@@ -197,7 +197,7 @@ async function enlaceValido(token: unknown, clave: unknown, ip: string) {
 }
 
 // ---------- lectura de un proyecto ----------
-async function cargarProyecto(proyectoId: string, paraCliente: boolean, permiteDescarga: boolean) {
+async function cargarProyecto(proyectoId: string, enlaceId: string | null, permiteDescarga: boolean) {
   const proyecto = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,bpm,notas,carpeta_id,creado").eq("id", proyectoId).maybeSingle());
   if (!proyecto) throw new Fallo(404, "Proyecto no encontrado");
   const canciones = q(await db.from("ent_canciones").select("id,nombre,bpm,orden,creado").eq("proyecto_id", proyectoId).order("orden").order("creado")) ?? [];
@@ -211,15 +211,22 @@ async function cargarProyecto(proyectoId: string, paraCliente: boolean, permiteD
     if (permiteDescarga) v.descarga = await urlDescarga(v);
     delete v.ruta; delete v.almacen;
   }
-  const comentarios = await cargarComentarios(versiones.map((v: { id: string }) => v.id), paraCliente);
+  const comentarios = await cargarComentarios(versiones.map((v: { id: string }) => v.id), enlaceId);
   return { proyecto, canciones, versiones, comentarios };
 }
 
-async function cargarComentarios(idsV: string[], paraCliente: boolean) {
+const CAMPOS_COM = "id,version_id,t,texto,autor,es_dueno,privado,resuelto,creado,enlace_id";
+// enlaceId: si se pasa, es la vista de un cliente (sin notas internas) y se marca «mio» en sus comentarios.
+async function cargarComentarios(idsV: string[], enlaceId: string | null) {
   if (!idsV.length) return [];
-  let consulta = db.from("ent_comentarios").select("id,version_id,t,texto,autor,es_dueno,privado,resuelto,creado").in("version_id", idsV).order("t");
-  if (paraCliente) consulta = consulta.eq("privado", false);
-  return q(await consulta) ?? [];
+  let consulta = db.from("ent_comentarios").select(CAMPOS_COM).in("version_id", idsV).order("t");
+  if (enlaceId) consulta = consulta.eq("privado", false);
+  const filas = q(await consulta) ?? [];
+  return filas.map((c: Record<string, unknown>) => limpiarCom(c, enlaceId));
+}
+function limpiarCom(c: Record<string, unknown>, enlaceId: string | null) {
+  const { enlace_id, ...resto } = c;
+  return { ...resto, mio: enlaceId ? enlace_id === enlaceId : !!c.es_dueno };
 }
 
 async function idsVersionesDeProyecto(proyectoId: string): Promise<string[]> {
@@ -321,17 +328,17 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
   async compartido({ b, ip }) {
     await limite(`ver:${ip}`, 60, 60);
     const e = await enlaceValido(b.token, b.clave, ip);
-    const datos = await cargarProyecto(e.proyecto_id, true, e.permite_descarga);
+    const datos = await cargarProyecto(e.proyecto_id, e.id, e.permite_descarga);
     return {
       ...datos,
-      proyecto: { nombre: datos.proyecto.nombre, cliente: datos.proyecto.cliente, servicio: datos.proyecto.servicio, bpm: datos.proyecto.bpm, notas: datos.proyecto.notas },
+      proyecto: { nombre: datos.proyecto.nombre, cliente: datos.proyecto.cliente, servicio: datos.proyecto.servicio, notas: datos.proyecto.notas },
       enlace: { nombre: e.nombre, permite_comentar: e.permite_comentar, permite_descarga: e.permite_descarga, caduca: e.caduca },
     };
   },
   async comentarios_cliente({ b, ip }) {
     await limite(`poll:${ip}`, 40, 60);
     const e = await enlaceValido(b.token, b.clave, ip);
-    return { comentarios: await cargarComentarios(await idsVersionesDeProyecto(e.proyecto_id), true) };
+    return { comentarios: await cargarComentarios(await idsVersionesDeProyecto(e.proyecto_id), e.id) };
   },
   async comentar_cliente({ b, ip }) {
     await limite(`com:${ip}`, 15, 60);
@@ -342,11 +349,34 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
     if (!(await idsVersionesDeProyecto(e.proyecto_id)).includes(vid)) throw new Fallo(404, "Versión no encontrada");
     const fila = q(await db.from("ent_comentarios").insert({
       version_id: vid, t: numero(b.t, 0, 86400) ?? 0, texto: texto(b.texto, 2000, true),
-      autor: texto(b.autor, 60) ?? "Cliente", es_dueno: false, enlace_id: e.id,
-    }).select("id,version_id,t,texto,autor,es_dueno,privado,resuelto,creado").single());
-    return { comentario: fila };
+      autor: texto(e.nombre, 60) ?? texto(b.autor, 60) ?? "Cliente", es_dueno: false, enlace_id: e.id,
+    }).select(CAMPOS_COM).single());
+    return { comentario: limpiarCom(fila, e.id) };
+  },
+  // El cliente solo puede editar o borrar los comentarios hechos desde su propio enlace.
+  async editar_comentario_cliente({ b, ip }) {
+    await limite(`com:${ip}`, 15, 60);
+    const e = await enlaceValido(b.token, b.clave, ip);
+    const d = datosComentario(b);
+    const fila = q(await db.from("ent_comentarios").update(d).eq("id", id(b.id)).eq("enlace_id", e.id).select(CAMPOS_COM).maybeSingle());
+    if (!fila) throw new Fallo(404, "Comentario no encontrado");
+    return { comentario: limpiarCom(fila, e.id) };
+  },
+  async borrar_comentario_cliente({ b, ip }) {
+    await limite(`com:${ip}`, 15, 60);
+    const e = await enlaceValido(b.token, b.clave, ip);
+    q(await db.from("ent_comentarios").delete().eq("id", id(b.id)).eq("enlace_id", e.id));
+    return { ok: true };
   },
 };
+
+function datosComentario(b: Record<string, any>) {
+  const d: Record<string, unknown> = {};
+  if ("texto" in b) d.texto = texto(b.texto, 2000, true);
+  if ("t" in b) d.t = numero(b.t, 0, 86400) ?? 0;
+  if (!Object.keys(d).length) throw new Fallo(400, "Nada que cambiar");
+  return d;
+}
 
 function sesion(s: { access_token: string; refresh_token: string; expires_at?: number }) {
   return { acceso: s.access_token, refresh: s.refresh_token, caduca: s.expires_at ?? 0 };
@@ -363,13 +393,13 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
   },
   async proyecto({ b }) {
     const pid = id(b.id);
-    const datos = await cargarProyecto(pid, false, true);
+    const datos = await cargarProyecto(pid, null, true);
     const enlaces = q(await db.from("ent_enlaces").select("id,nombre,token,caduca,permite_comentar,permite_descarga,activo,creado,clave_hash").eq("proyecto_id", pid).order("creado")) ?? [];
     for (const e of enlaces) { e.con_clave = !!e.clave_hash; delete e.clave_hash; }
     return { ...datos, enlaces };
   },
   async comentarios({ b }) {
-    return { comentarios: await cargarComentarios(await idsVersionesDeProyecto(id(b.proyecto_id)), false) };
+    return { comentarios: await cargarComentarios(await idsVersionesDeProyecto(id(b.proyecto_id)), null) };
   },
   async crear({ b }) {
     const t = TABLAS[String(b.tipo)];
@@ -437,8 +467,12 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
     const fila = q(await db.from("ent_comentarios").insert({
       version_id: id(b.version_id), t: numero(b.t, 0, 86400) ?? 0, texto: texto(b.texto, 2000, true),
       autor: texto(b.autor, 60) ?? "osc[AV]lab", es_dueno: true, privado: !!b.privado,
-    }).select("id,version_id,t,texto,autor,es_dueno,privado,resuelto,creado").single());
-    return { comentario: fila };
+    }).select(CAMPOS_COM).single());
+    return { comentario: limpiarCom(fila, null) };
+  },
+  async editar_comentario({ b }) {
+    const fila = q(await db.from("ent_comentarios").update(datosComentario(b)).eq("id", id(b.id)).select(CAMPOS_COM).single());
+    return { comentario: limpiarCom(fila, null) };
   },
   async resolver({ b }) {
     return { fila: q(await db.from("ent_comentarios").update({ resuelto: !!b.resuelto }).eq("id", id(b.id)).select("id,resuelto").single()) };

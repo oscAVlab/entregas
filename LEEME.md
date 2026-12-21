@@ -6,7 +6,9 @@ Web privada para entregar y revisar versiones de producción, mezcla y máster c
 - **Reproductor** con forma de onda; al cambiar de versión sigue en el mismo segundo (A/B). Botón A/B vuelve a la versión anterior. **Igualar nivel** mide los LUFS de cada versión al subirla y baja las más fuertes hasta la más suave, para comparar sin que gane la más alta. Teclas: espacio, ← →, ↑ ↓ canción, 1–9 versión, A anterior, L nivel, C comentar.
 - **Comentarios en la línea de tiempo**, con «hecho» y notas internas que el cliente no ve. Se actualizan solos cada 20 s.
 - **Enlaces para clientes sin cuenta**: contraseña opcional, caducidad, permitir comentar y/o descargar, se pueden desactivar.
-- **Exportar a Live**: MIDI con un clip dummy por versión (largo exacto del audio, al BPM del proyecto), una pista «Comentarios» con una nota en cada comentario y marcadores MIDI; y CSV.
+- **Exportar marcas** en tiempo real (h:mm:ss.mmm), sin tempo, para temas con o sin tempo fijo: lista de texto, etiquetas de Audacity, CSV (con SMPTE 25 fps) y MIDI a 120 BPM fijos (en Live: set a 120 y audio sin Warp, cada marca cae en su segundo).
+- **Vista de canción**: versiones en lista vertical (la más nueva arriba); al cambiar de versión sigue sonando en el mismo punto (también con ↑ ↓).
+- **Comentarios rápidos**: escribe y pulsa Enter, se guarda en el punto que suena; el nombre lo pone el enlace del cliente (o se pide una vez) y luego se puede editar texto y punto.
 
 ## Arquitectura y seguridad
 

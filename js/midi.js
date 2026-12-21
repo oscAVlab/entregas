@@ -1,4 +1,4 @@
-// Exportadores: MIDI (marcadores + clips dummy para Live) y CSV.
+// Exportadores: marcas por tiempo real: texto, Audacity, CSV y MIDI a 120 fijo.
 (function () {
   const PPQ = 480;
 
@@ -22,9 +22,11 @@
     return [0x4d, 0x54, 0x72, 0x6b, (n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255, ...out];
   }
 
-  // cancion: {nombre, bpm}, versiones: [{etiqueta, duracion}], comentarios: [{t, autor, texto, etiquetaVersion}]
+  // Tiempo real, sin tempo del tema: el archivo va a 120 BPM fijos (1 s = 2 negras), así en un set
+  // a 120 con el audio sin Warp cada marca cae en su segundo exacto, tenga el tema tempo fijo o no.
+  // cancion: {nombre}, versiones: [{etiqueta, duracion}], comentarios: [{t, autor, texto, etiquetaVersion}]
   function midiCancion(cancion, versiones, comentarios) {
-    const bpm = Number(cancion.bpm) || 120;
+    const bpm = 120;
     const tick = (s) => Math.round(s * (bpm / 60) * PPQ);
     const uspq = Math.round(60000000 / bpm);
 
@@ -66,6 +68,19 @@
     return new Uint8Array([...cab, ...pistas.flat()]);
   }
 
+  // 83.4567 → "0:01:23.457"
+  function hms(s) {
+    const ms = Math.round(Math.max(0, s) * 1000);
+    const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, seg = Math.floor(ms / 1000) % 60;
+    return `${h}:${String(m).padStart(2, "0")}:${String(seg).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;
+  }
+  // 83.4567 a 25 fps → "00:01:23:11"
+  function smpte(s, fps) {
+    const f = Math.floor(Math.max(0, s) * fps + 1e-6);
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(Math.floor(f / (3600 * fps)))}:${p(Math.floor(f / (60 * fps)) % 60)}:${p(Math.floor(f / fps) % 60)}:${p(f % fps)}`;
+  }
+
   function csv(filas) {
     const esc = (v) => {
       let s = String(v ?? "");
@@ -83,5 +98,5 @@
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
-  window.Exportar = { midiCancion, csv, descargar };
+  window.Exportar = { midiCancion, csv, descargar, hms, smpte };
 })();

@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas v0.1 — panel de entregas y escucha con clientes.
+// osc[AV]lab Entregas v0.5 — panel de entregas y escucha con clientes.
 // Todo el texto que viene del servidor se pinta con textContent (nunca innerHTML) para evitar XSS.
 (function () {
   "use strict";
@@ -16,12 +16,14 @@
     arbol: { carpetas: [], proyectos: [] },
     proyectoId: null,
     datos: null,           // {proyecto, canciones, versiones, comentarios, enlaces?, enlace?}
-    activa: null,          // id de la canción activa
+    activa: null,          // canción cargada en el transporte
+    vista: null,           // canción abierta en pantalla (null = lista)
+    tFijo: null,           // punto fijado a mano para el próximo comentario
+    orden: "tiempo",
     sel: {},               // cancionId → versionId
     todas: false,
     igualar: localStorage.getItem("ent.igualar") === "1",
     prev: {},              // cancionId → versión anterior (para A/B)
-    tComentario: 0,
     abiertas: new Set(JSON.parse(localStorage.getItem("ent.carpetas") || "[]")),
   };
 
@@ -89,6 +91,7 @@
   }
 
   // ---------- router ----------
+  // #/p/<proyecto>[/t/<canción>] (dueño) · #/c/<token>[/t/<canción>] (cliente)
   let accesoRecuperacion = null;
   async function ruta() {
     // Vuelta desde el email de recuperación: #access_token=…&type=recovery (o #error=…)
@@ -106,19 +109,31 @@
       return;
     }
     const hsh = location.hash;
-    const mC = hsh.match(/^#\/c\/([A-Za-z0-9_-]{30,60})$/);
-    pararTodo();
-    if (mC) return abrirCompartido(mC[1]);
+    const mC = hsh.match(/^#\/c\/([A-Za-z0-9_-]{30,60})(?:\/t\/([0-9a-f-]{36}))?$/i);
+    if (mC) {
+      if (S.modo !== "cliente" || S.token !== mC[1] || !S.datos) {
+        pararTodo();
+        if (!(await abrirCompartido(mC[1]))) return;
+      }
+      return mostrar(mC[2]);
+    }
+    if (S.modo === "cliente") { pararTodo(); S.datos = null; }
     S.modo = "dueno";
     document.body.classList.add("es-dueno");
     document.body.classList.remove("es-cliente");
     if (!S.ses) return mostrarLogin();
     $("#btn-salir").hidden = false;
     mostrarVista("vista-panel");
-    await cargarArbol();
-    const mP = hsh.match(/^#\/p\/([0-9a-f-]{36})$/i);
-    if (mP) await abrirProyecto(mP[1]);
-    else { S.proyectoId = null; S.datos = null; pintarProyecto(); }
+    if (!ruta.arbol) { ruta.arbol = true; await cargarArbol(); }
+    const mP = hsh.match(/^#\/p\/([0-9a-f-]{36})(?:\/t\/([0-9a-f-]{36}))?$/i);
+    if (mP) {
+      if (S.proyectoId !== mP[1] || !S.datos) { pararTodo(); if (!(await abrirProyecto(mP[1]))) return; }
+      return mostrar(mP[2]);
+    }
+    pararTodo();
+    S.proyectoId = null; S.datos = null; S.vista = null;
+    pintarArbol();
+    mostrar(null);
   }
 
   function mostrarLogin() {
@@ -157,7 +172,7 @@
       $("#login-error").textContent = "Contraseña cambiada. Ya puedes entrar.";
     } catch (e) { $("#nueva-error").textContent = e.message; }
   });
-  $("#btn-salir").addEventListener("click", () => { guardarSesion(null); location.hash = "#/"; ruta(); });
+  $("#btn-salir").addEventListener("click", () => { guardarSesion(null); ruta.arbol = false; pararTodo(); S.datos = null; location.hash = "#/"; ruta(); });
 
   // ---------- biblioteca (dueño) ----------
   async function cargarArbol() {
@@ -207,7 +222,6 @@
       { n: "cliente", e: "Cliente / artista", v: p.cliente },
       { n: "servicio", e: "Servicio", t: "select", v: p.servicio || "mix", op: Object.entries(SERVICIOS) },
       { n: "carpeta_id", e: "Carpeta", t: "select", v: p.carpeta_id || "", op: [["", "Sin carpeta"], ...S.arbol.carpetas.map((c) => [c.id, c.nombre])] },
-      { n: "bpm", e: "BPM (para exportar a Live)", t: "number", v: p.bpm ?? 120, min: 20, max: 400, step: "0.01" },
       { n: "notas", e: "Notas para el cliente", t: "textarea", v: p.notas },
     ];
   }
@@ -231,7 +245,7 @@
     }
     delete v.borrar;
     await api("editar", { tipo: "proyecto", id: p.id, datos: v });
-    await cargarArbol(); await abrirProyecto(p.id);
+    await cargarArbol(); await recargarDatos();
   });
 
   // ---------- cargar proyecto ----------
@@ -243,8 +257,8 @@
       S.datos = await api("proyecto", { id });
       estado("");
       prepararDatos();
-      pintarProyecto();
-    } catch (e) { estado(e.message, true); }
+      return true;
+    } catch (e) { estado(e.message, true); return false; }
   }
 
   async function abrirCompartido(token, clave) {
@@ -259,8 +273,9 @@
       if (S.claveCliente) sessionStorage.setItem("ent.clave." + token, S.claveCliente);
       mostrarVista("vista-panel");
       prepararDatos();
-      pintarProyecto();
+      return true;
     } catch (e) {
+      S.datos = null;
       if (e.datos?.necesitaClave) {
         mostrarVista("vista-clave");
         $("#clave-error").textContent = S.claveCliente ? e.message : "";
@@ -271,120 +286,163 @@
         $("#error-texto").textContent = e.estado === 429 ? e.message : "Pide un enlace nuevo a quien te lo envió.";
         mostrarVista("vista-error");
       }
+      return false;
     }
   }
-  $("#form-clave").addEventListener("submit", (ev) => {
+  $("#form-clave").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    abrirCompartido(S.token, new FormData(ev.target).get("clave"));
+    if (await abrirCompartido(S.token, new FormData(ev.target).get("clave"))) ruta();
   });
+
+  // Vuelve a pedir los datos sin cortar lo que suena (tras subir, editar, borrar…).
+  async function recargarDatos() {
+    const t = audioActual()?.currentTime || 0, seguia = !!sonando;
+    pararTodo();
+    const ok = S.modo === "cliente" ? await abrirCompartido(S.token, S.claveCliente) : await abrirProyecto(S.proyectoId);
+    if (!ok) return;
+    mostrar(S.vista);
+    if (S.activa) { saltar(t); if (seguia) alternar(); }
+  }
 
   function prepararDatos() {
     const d = S.datos;
+    d.versiones.sort((a, b) => a.creado.localeCompare(b.creado));
     d.versionesDe = (cid) => d.versiones.filter((v) => v.cancion_id === cid);
     for (const c of d.canciones) {
       const vs = d.versionesDe(c.id);
       if (!vs.find((v) => v.id === S.sel[c.id])) S.sel[c.id] = vs.length ? vs[vs.length - 1].id : null;
     }
-    if (!d.canciones.find((c) => c.id === S.activa)) S.activa = d.canciones[0]?.id ?? null;
+    if (!d.canciones.find((c) => c.id === S.activa)) S.activa = null;
   }
 
-  // ---------- pintar proyecto ----------
-  function pintarProyecto() {
+  const base = () => (S.modo === "cliente" ? `#/c/${S.token}` : `#/p/${S.proyectoId}`);
+  const cancion = (cid) => S.datos?.canciones.find((c) => c.id === cid) || null;
+  function versionSel(cid) { return S.datos?.versiones.find((v) => v.id === S.sel[cid]) || null; }
+
+  // ---------- mostrar: lista de canciones o una canción ----------
+  function mostrar(cid) {
     const d = S.datos;
+    if (cid && !cancion(cid)) { history.replaceState(null, "", base()); cid = null; }
+    // El cliente con una sola canción entra directo a ella.
+    if (!cid && d && S.modo === "cliente" && d.canciones.length === 1) { cid = d.canciones[0].id; history.replaceState(null, "", `${base()}/t/${cid}`); }
+    S.vista = cid || null;
     $("#sin-proyecto").hidden = !!d;
-    $("#proyecto").hidden = !d;
-    $("#panel-comentarios").hidden = !d;
-    if (!d) { $("#ruta").textContent = ""; return; }
+    $("#vista-lista").hidden = !d || !!S.vista;
+    $("#vista-track").hidden = !d || !S.vista;
+    if (!d) { $("#ruta").textContent = ""; document.title = "Entregas · osc[AV]lab"; actualizarTransporte(); return; }
     const p = d.proyecto;
-    $("#ruta").textContent = p.nombre;
-    document.title = `${p.nombre} · Entregas`;
-    $("#p-nombre").textContent = p.nombre;
     document.body.dataset.servicio = p.servicio || "mix";
+    $("#ruta").textContent = S.vista ? `${p.nombre} / ${cancion(S.vista).nombre}` : p.nombre;
+    document.title = `${S.vista ? cancion(S.vista).nombre + " · " : ""}${p.nombre} · Entregas`;
+    if (S.vista) {
+      if (S.activa !== S.vista) activar(S.vista);
+      pintarTrack();
+    } else pintarLista();
+    $("#principal").scrollTop = 0;
+    actualizarTransporte();
+  }
+
+  // ---------- lista de canciones ----------
+  function pintarLista() {
+    const d = S.datos, p = d.proyecto, esDueno = S.modo === "dueno";
+    $("#p-nombre").textContent = p.nombre;
     const meta = [SERVICIOS[p.servicio], p.cliente, `${d.canciones.length} ${d.canciones.length === 1 ? "canción" : "canciones"}`];
     if (S.modo === "cliente" && d.enlace?.caduca) meta.push("disponible hasta " + new Date(d.enlace.caduca).toLocaleDateString("es-ES"));
     $("#p-meta").textContent = meta.filter(Boolean).join(" · ");
     $("#p-notas").hidden = !p.notas;
     $("#p-notas").textContent = p.notas || "";
-    $("#p-acciones").hidden = S.modo !== "dueno";
-
     const cont = $("#canciones");
-    cont.replaceChildren(...d.canciones.map(pintarCancion));
-    if (!d.canciones.length) cont.append(h("div", { class: "vacio" }, S.modo === "dueno" ? "Añade una canción y arrastra sus audios encima." : "Aún no hay canciones."));
-    requestAnimationFrame(() => d.canciones.forEach(dibujarCancion));
-    pintarComentarios();
-    actualizarTransporte();
-  }
-
-  function pintarCancion(c) {
-    const d = S.datos;
-    const vs = d.versionesDe(c.id);
-    const v = vs.find((x) => x.id === S.sel[c.id]);
-    const esDueno = S.modo === "dueno";
-
-    const selector = h("div", { class: "selector", role: "tablist" },
-      vs.map((x, i) => h("button", {
-        class: `tecla version tipo-${x.tipo}` + (x.id === S.sel[c.id] ? " sel" : ""), role: "tab",
-        title: `${TIPOS[x.tipo]} · ${x.archivo}` + (x.lufs != null ? ` · ${x.lufs.toFixed(1)} LUFS` : "") + (i < 9 ? ` (tecla ${i + 1})` : ""),
-        onclick: () => elegirVersion(c.id, x.id),
-      }, h("span", { class: "led" }), x.etiqueta)));
-
-    const onda = h("div", { class: "onda", dataset: { cancion: c.id } },
-      h("canvas", { class: "base" }),
-      h("div", { class: "progreso" }, h("canvas", { class: "lleno" })),
-      h("div", { class: "cabezal" }),
-      h("div", { class: "marcas" }));
-    onda.addEventListener("click", (ev) => {
-      if (ev.target.closest(".marca-com")) return;
-      const r = onda.getBoundingClientRect();
-      const ver = versionSel(c.id);
-      if (!ver) return;
-      const t = ((ev.clientX - r.left) / r.width) * (ver.duracion || audioDe(ver).duration || 0);
-      activar(c.id);
-      saltar(t);
+    cont.replaceChildren();
+    if (!d.canciones.length) cont.append(h("div", { class: "vacio" }, esDueno ? "Añade una canción con «+ Canción»." : "Aún no hay canciones."));
+    d.canciones.forEach((c, i) => {
+      const vs = d.versionesDe(c.id), v = vs[vs.length - 1];
+      const nCom = d.comentarios.filter((x) => vs.some((y) => y.id === x.version_id)).length;
+      const fila = h("a", { class: "fila-cancion" + (c.id === S.activa && sonando ? " suena" : ""), href: `${base()}/t/${c.id}`, dataset: { id: c.id } },
+        h("span", { class: "num" }, String(i + 1).padStart(2, "0")),
+        h("span", { class: "fc-nombre" }, h("b", null, c.nombre),
+          h("span", null, vs.length ? `${vs.length} ${vs.length === 1 ? "versión" : "versiones"} · última ${v.etiqueta}` : "sin versiones")),
+        h("span", { class: "mini-onda" }, h("canvas")),
+        h("span", { class: "fc-dato" }, v?.duracion ? fmtT(v.duracion, false) : ""),
+        h("span", { class: "fc-dato", title: "Comentarios" }, nCom ? `${nCom} com.` : ""),
+        h("span", { class: "flecha-der" }));
+      if (esDueno) {
+        fila.addEventListener("dragover", (ev) => { ev.preventDefault(); fila.classList.add("soltar"); });
+        fila.addEventListener("dragleave", () => fila.classList.remove("soltar"));
+        fila.addEventListener("drop", (ev) => {
+          ev.preventDefault(); fila.classList.remove("soltar");
+          const f = ev.dataTransfer.files[0];
+          if (f) subirVersion(c, f);
+        });
+      }
+      cont.append(fila);
     });
-
-    const info = v ? h("div", { class: "info" },
-      v.tipo === "referencia" ? h("span", { class: "fase-txt" }, "Referencia") : null,
-      h("span", null, v.archivo),
-      v.bytes ? h("span", null, fmtBytes(v.bytes)) : null,
-      v.duracion ? h("span", null, fmtT(v.duracion, false)) : null,
-      v.lufs != null ? h("span", { class: "lufs", title: "Sonoridad integrada y pico de muestra" }, `${v.lufs.toFixed(1)} LUFS · pico ${v.pico_db?.toFixed(1) ?? "?"} dBFS`) : null,
-      gananciaDe(v) < 0.999 && S.igualar ? h("span", { class: "lufs on" }, `igualado ${(20 * Math.log10(gananciaDe(v))).toFixed(1)} dB`) : null,
-      h("span", null, fmtFecha(v.creado)),
-      v.notas ? h("span", { class: "notas-v" }, v.notas) : null,
-      h("span", { class: "hueco" }),
-      v.descarga ? h("a", { class: "tecla mini", href: v.descarga, rel: "noopener" }, "Descargar") : null,
-      esDueno ? h("button", { class: "tecla mini", onclick: () => editarVersion(v) }, "Editar versión") : null,
-      esDueno ? h("button", { class: "tecla mini", title: "MIDI con marcadores y un clip dummy por versión, para arrastrar a Live", onclick: () => exportarMidi(c) }, "MIDI → Live") : null,
-      esDueno ? h("button", { class: "tecla mini", onclick: () => exportarCsv(c) }, "CSV") : null,
-    ) : h("div", { class: "info vacia" }, esDueno ? "Arrastra aquí un audio (WAV, AIFF, FLAC, MP3) o usa «+ versión»." : "Sin versiones todavía.");
-
-    const el = h("section", { class: "cancion" + (c.id === S.activa ? " activa" : ""), dataset: { id: c.id } },
-      h("div", { class: "cancion-cab" },
-        h("button", { class: "tecla redonda chica", title: "Reproducir esta canción", onclick: () => { activar(c.id); alternar(); } }, h("span", { class: "icono-play" })),
-        h("h3", null, c.nombre),
-        selector,
-        h("span", { class: "hueco" }),
-        esDueno ? h("label", { class: "tecla mini subir" }, "+ versión",
-          h("input", { type: "file", accept: "audio/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg", hidden: true, onchange: (ev) => { const f = ev.target.files[0]; ev.target.value = ""; if (f) subirVersion(c, f); } })) : null,
-        esDueno ? h("button", { class: "tecla mini fantasma", onclick: () => editarCancion(c) }, "editar") : null),
-      onda, info);
-
-    if (esDueno) {
-      el.addEventListener("dragover", (ev) => { ev.preventDefault(); el.classList.add("soltar"); });
-      el.addEventListener("dragleave", () => el.classList.remove("soltar"));
-      el.addEventListener("drop", (ev) => {
-        ev.preventDefault(); el.classList.remove("soltar");
-        const f = ev.dataTransfer.files[0];
-        if (f) subirVersion(c, f);
-      });
-    }
-    el.addEventListener("click", (ev) => { if (!ev.target.closest("button,a,label,input")) activar(c.id); });
-    return el;
+    requestAnimationFrame(() => cont.querySelectorAll(".fila-cancion").forEach((f) => {
+      const vs = d.versionesDe(f.dataset.id), v = vs[vs.length - 1];
+      const cv = f.querySelector("canvas"), caja = cv.parentElement;
+      dibujarOnda(cv, v?.picos, COL.base, caja.clientWidth, caja.clientHeight);
+    }));
   }
 
-  function versionSel(cid) { return S.datos?.versiones.find((v) => v.id === S.sel[cid]) || null; }
-  function cancionEl(cid) { return document.querySelector(`.cancion[data-id="${cid}"]`); }
+  // ---------- vista de una canción ----------
+  function pintarTrack() {
+    const c = cancion(S.vista), p = S.datos.proyecto;
+    $("#t-volver").href = base();
+    $("#t-volver").hidden = S.modo === "cliente" && S.datos.canciones.length === 1;
+    $("#tr-proy").textContent = [p.nombre, SERVICIOS[p.servicio], p.cliente].filter(Boolean).join(" · ");
+    $("#tr-nombre").textContent = c.nombre;
+    pintarVersiones();
+    dibujarTrack();
+    pintarEscribir();
+    pintarComentarios();
+  }
+
+  function pintarVersiones() {
+    const c = cancion(S.vista), esDueno = S.modo === "dueno";
+    const vs = S.datos.versionesDe(c.id).slice().reverse(); // la más nueva arriba
+    const ol = $("#versiones");
+    ol.replaceChildren();
+    if (esDueno) {
+      const li = h("li", { class: "ver-nueva" },
+        h("label", { class: "tecla subir" }, "+ Añadir versión",
+          h("input", { type: "file", accept: "audio/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg", hidden: true, onchange: (ev) => { const f = ev.target.files[0]; ev.target.value = ""; if (f) subirVersion(c, f); } })),
+        h("span", { class: "pista" }, "o arrastra el audio aquí"));
+      ol.append(li);
+    }
+    if (!vs.length) ol.append(h("li", { class: "vacio-mini" }, "Sin versiones todavía."));
+    for (const v of vs) {
+      const g = S.igualar ? gananciaDe(v) : 1;
+      const li = h("li", {
+        class: `ver tipo-${v.tipo}` + (v.id === S.sel[c.id] ? " sel" : "") + (v.id === sonando ? " suena" : ""),
+        dataset: { id: v.id }, tabindex: "0", title: v.notas || v.archivo,
+        onclick: (ev) => { if (!ev.target.closest("a,button")) elegirVersion(c.id, v.id, true); },
+        onkeydown: (ev) => { if (ev.key === "Enter") elegirVersion(c.id, v.id, true); },
+      },
+        h("span", { class: "ver-play" }, h("span", { class: "icono-play" })),
+        h("span", { class: "ver-nombre" }, h("b", null, v.etiqueta), h("span", null, v.archivo)),
+        h("span", { class: "chip-v tipo-" + v.tipo }, v.tipo === "referencia" ? "ref" : "versión"),
+        h("span", { class: "lufs" + (g < 0.999 ? " on" : ""), title: "Sonoridad integrada · pico de muestra" + (g < 0.999 ? ` · igualado ${(20 * Math.log10(g)).toFixed(1)} dB` : "") },
+          v.lufs != null ? `${v.lufs.toFixed(1)} LUFS` : ""),
+        h("span", { class: "ver-dur" }, v.duracion ? fmtT(v.duracion, false) : ""),
+        h("span", { class: "ver-fecha" }, fmtFecha(v.creado)),
+        h("span", { class: "ver-acc" },
+          v.descarga ? h("a", { class: "tecla mini fantasma", href: v.descarga, rel: "noopener", title: "Descargar el archivo original" }, "descargar") : null,
+          esDueno ? h("button", { class: "tecla mini fantasma", onclick: () => editarVersion(v) }, "editar") : null));
+      ol.append(li);
+    }
+    if (esDueno) {
+      const zona = $("#vista-track");
+      zona.ondragover = (ev) => { ev.preventDefault(); zona.classList.add("soltar"); };
+      zona.ondragleave = (ev) => { if (!zona.contains(ev.relatedTarget)) zona.classList.remove("soltar"); };
+      zona.ondrop = (ev) => { ev.preventDefault(); zona.classList.remove("soltar"); const f = ev.dataTransfer.files[0]; if (f) subirVersion(c, f); };
+    } else $("#vista-track").ondragover = $("#vista-track").ondrop = null;
+  }
+
+  function marcarVersiones() {
+    document.querySelectorAll("#versiones .ver").forEach((li) => {
+      li.classList.toggle("sel", li.dataset.id === S.sel[S.vista]);
+      li.classList.toggle("suena", li.dataset.id === sonando);
+    });
+  }
 
   // ---------- forma de onda ----------
   const COL = { base: "rgba(244,241,234,0.38)", lleno: "#00B3A4", plano: "rgba(244,241,234,0.2)" };
@@ -411,24 +469,35 @@
     }
   }
 
-  function dibujarCancion(c) {
-    const el = cancionEl(c.id);
-    if (!el) return;
-    const onda = el.querySelector(".onda");
-    const v = versionSel(c.id);
+  function dibujarTrack() {
+    if (!S.vista) return;
+    const onda = $("#onda-track");
+    const v = versionSel(S.vista);
     const w = onda.clientWidth, alto = onda.clientHeight;
+    if (!w) return;
     dibujarOnda(onda.querySelector(".base"), v?.picos, COL.base, w, alto);
     dibujarOnda(onda.querySelector(".lleno"), v?.picos, COL.lleno, w, alto);
-    pintarMarcas(c.id);
-    actualizarCabezal(c.id);
+    pintarMarcas();
+    actualizarCabezal();
   }
 
-  function pintarMarcas(cid) {
-    const el = cancionEl(cid);
-    if (!el) return;
-    const v = versionSel(cid);
-    const cont = el.querySelector(".marcas");
+  $("#onda-track").addEventListener("click", (ev) => {
+    if (ev.target.closest(".marca-com")) return;
+    const onda = $("#onda-track"), r = onda.getBoundingClientRect();
+    const v = versionSel(S.vista);
+    if (!v) return;
+    saltar(((ev.clientX - r.left) / r.width) * (v.duracion || audioDe(v).duration || 0));
+  });
+
+  function iniciales(nombre) {
+    const p = String(nombre || "?").replace(/[[\]()]/g, " ").trim().split(/\s+/).filter(Boolean);
+    return ((p[0]?.[0] || "?") + (p.length > 1 ? p[p.length - 1][0] : p[0]?.[1] || "")).toUpperCase();
+  }
+
+  function pintarMarcas() {
+    const cont = $("#onda-track .marcas");
     cont.replaceChildren();
+    const v = versionSel(S.vista);
     if (!v) return;
     const dur = v.duracion || audioDe(v).duration || 0;
     if (!dur) return;
@@ -437,8 +506,8 @@
         class: "marca-com" + (c.es_dueno ? " dueno" : "") + (c.resuelto ? " resuelto" : "") + (c.privado ? " privado" : ""),
         style: `left:${Math.min(100, (c.t / dur) * 100)}%`,
         title: `${fmtT(c.t, false)} · ${c.autor}: ${c.texto}`,
-        onclick: () => { activar(cid); saltar(c.t); resaltar(c.id); },
-      }));
+        onclick: () => { saltar(c.t); resaltar(c.id); },
+      }, iniciales(c.autor)));
     }
   }
 
@@ -454,9 +523,9 @@
       a.preload = "metadata";
       a.crossOrigin = "anonymous"; // necesario para pasar por Web Audio (ganancia de igualado)
       a.src = v.url || "";
-      a.addEventListener("loadedmetadata", () => { if (!v.duracion) { v.duracion = a.duration; pintarMarcas(v.cancion_id); } });
+      a.addEventListener("loadedmetadata", () => { if (!v.duracion) { v.duracion = a.duration; if (S.vista === v.cancion_id) pintarMarcas(); } });
       a.addEventListener("ended", () => { if (sonando === v.id) { sonando = null; actualizarTransporte(); } });
-      a.addEventListener("error", () => { if (a.src && sonando === v.id) { estado("El enlace de audio caducó, recargando…", true); recargar(); } });
+      a.addEventListener("error", () => { if (a.src && sonando === v.id) { estado("El enlace de audio caducó, recargando…", true); recargarDatos(); } });
       audios.set(v.id, a);
       try {
         ctxAudio ||= new (window.AudioContext || window.webkitAudioContext)();
@@ -489,7 +558,7 @@
     S.igualar = !S.igualar;
     localStorage.setItem("ent.igualar", S.igualar ? "1" : "0");
     aplicarNiveles();
-    if (S.activa) { const c = S.datos.canciones.find((x) => x.id === S.activa); const el = cancionEl(c.id); el.replaceWith(pintarCancion(c)); requestAnimationFrame(() => dibujarCancion(c)); }
+    if (S.vista) pintarVersiones();
     estado(S.igualar ? "Nivel igualado entre versiones" : "Nivel original");
     actualizarTransporte();
   }
@@ -498,41 +567,35 @@
     if (cid && p && S.datos.versiones.some((x) => x.id === p)) elegirVersion(cid, p);
   }
 
+  // Canción cargada en el transporte (la que se ve, o la última que sonó si estás en la lista).
   function activar(cid) {
     if (S.activa === cid) return;
-    const antes = S.activa;
     if (sonando) { audioActual()?.pause(); sonando = null; }
     S.activa = cid;
-    document.querySelectorAll(".cancion").forEach((e) => e.classList.toggle("activa", e.dataset.id === cid));
-    if (antes) actualizarCabezal(antes);
-    // precarga de todas las versiones de la canción activa para A/B instantáneo
+    // precarga de todas las versiones para cambiar sin cortes
     S.datos.versionesDe(cid).forEach((v) => { audioDe(v).preload = "auto"; });
-    pintarComentarios();
     actualizarTransporte();
   }
 
   function audioActual() { const v = versionSel(S.activa); return v ? audioDe(v) : null; }
 
-  function elegirVersion(cid, vid) {
-    if (S.sel[cid] === vid) return;
+  // Cambia de versión manteniendo el punto exacto y, si sonaba, sigue sonando.
+  // Si se pulsa la versión que ya está elegida, hace play/pausa.
+  function elegirVersion(cid, vid, clicFila) {
+    if (S.sel[cid] === vid) { if (clicFila) { activar(cid); alternar(); } return; }
     const viejo = versionSel(cid);
-    const t = viejo ? audioDe(viejo).currentTime : 0;
+    const t = viejo && audios.has(viejo.id) ? audioDe(viejo).currentTime : 0;
     const seguia = sonando && sonando === viejo?.id;
-    if (viejo) audioDe(viejo).pause();
-    if (viejo) S.prev[cid] = viejo.id;
+    if (viejo) { audioDe(viejo).pause(); S.prev[cid] = viejo.id; }
     S.sel[cid] = vid;
     activar(cid);
     const nuevo = versionSel(cid);
     const a = audioDe(nuevo);
-    const fijar = () => { try { a.currentTime = Math.min(t, (a.duration || nuevo.duracion || t) - 0.05); } catch { /* aún sin datos */ } };
+    a.preload = "auto";
+    const fijar = () => { try { a.currentTime = Math.min(t, Math.max(0, (a.duration || nuevo.duracion || t) - 0.05)); } catch { /* aún sin datos */ } };
     if (a.readyState >= 1) fijar(); else a.addEventListener("loadedmetadata", fijar, { once: true });
-    if (seguia) { sonando = nuevo.id; a.play().catch(() => {}); bucle(); } else sonando = null;
-    const el = cancionEl(cid);
-    el.querySelectorAll(".version").forEach((b, i) => b.classList.toggle("sel", S.datos.versionesDe(cid)[i]?.id === vid));
-    const c = S.datos.canciones.find((x) => x.id === cid);
-    el.replaceWith(pintarCancion(c));
-    requestAnimationFrame(() => dibujarCancion(c));
-    pintarComentarios();
+    if (seguia || clicFila) { sonando = nuevo.id; ctxAudio?.resume(); a.play().catch((e) => { if (e.name !== "AbortError" && sonando === nuevo.id) { sonando = null; actualizarTransporte(); } }); bucle(); } else sonando = null;
+    if (S.vista === cid) { marcarVersiones(); dibujarTrack(); pintarComentarios(); }
     actualizarTransporte();
   }
 
@@ -545,7 +608,7 @@
       for (const [id, x] of audios) if (id !== v.id) x.pause();
       sonando = v.id;
       ctxAudio?.resume();
-      a.play().catch((e) => { sonando = null; estado("No se pudo reproducir: " + e.message, true); actualizarTransporte(); });
+      a.play().catch((e) => { if (e.name === "AbortError" || sonando !== v.id) return; sonando = null; estado("No se pudo reproducir: " + e.message, true); actualizarTransporte(); });
       bucle();
     }
     actualizarTransporte();
@@ -555,7 +618,7 @@
     const v = versionSel(S.activa);
     if (!v) return;
     const a = audioDe(v);
-    const fijar = () => { a.currentTime = Math.max(0, Math.min(t, (a.duration || v.duracion || t))); actualizarCabezal(S.activa); actualizarTransporte(); };
+    const fijar = () => { a.currentTime = Math.max(0, Math.min(t, (a.duration || v.duracion || t))); actualizarCabezal(); actualizarTransporte(); };
     if (a.readyState >= 1) fijar(); else { a.preload = "auto"; a.addEventListener("loadedmetadata", fijar, { once: true }); a.load(); }
   }
 
@@ -564,129 +627,188 @@
   function bucle() {
     cancelAnimationFrame(raf);
     const paso = () => {
-      if (S.activa) actualizarCabezal(S.activa);
+      actualizarCabezal();
       actualizarReloj();
       if (sonando) raf = requestAnimationFrame(paso);
     };
     raf = requestAnimationFrame(paso);
   }
 
-  function actualizarCabezal(cid) {
-    const el = cancionEl(cid);
-    const v = versionSel(cid);
-    if (!el || !v) return;
+  function actualizarCabezal() {
+    if (!S.vista || S.vista !== S.activa) return;
+    const onda = $("#onda-track");
+    const v = versionSel(S.vista);
+    if (!v) { onda.querySelector(".progreso").style.width = "0"; onda.querySelector(".cabezal").hidden = true; return; }
     const a = audios.get(v.id);
     const dur = v.duracion || a?.duration || 0;
     const p = dur && a ? Math.min(1, a.currentTime / dur) : 0;
-    el.querySelector(".progreso").style.width = p * 100 + "%";
-    const cab = el.querySelector(".cabezal");
+    onda.querySelector(".progreso").style.width = p * 100 + "%";
+    const cab = onda.querySelector(".cabezal");
     cab.style.left = p * 100 + "%";
-    cab.hidden = cid !== S.activa;
+    cab.hidden = false;
   }
+
+  function tiempoActual() { return audioActual()?.currentTime || 0; }
 
   function actualizarReloj() {
     const v = versionSel(S.activa);
     const a = v ? audios.get(v.id) : null;
     $("#t-tiempo").textContent = fmtT(a?.currentTime || 0);
     $("#t-total").textContent = "/ " + fmtT(v?.duracion || a?.duration || 0);
+    if (S.tFijo == null) $("#c-tiempo-txt").textContent = fmtT(a?.currentTime || 0, false);
   }
 
   function actualizarTransporte() {
-    const c = S.datos?.canciones.find((x) => x.id === S.activa);
+    const c = cancion(S.activa);
     const v = c ? versionSel(c.id) : null;
     $("#t-cancion").textContent = c ? c.nombre : "—";
     $("#t-version").textContent = v ? v.etiqueta + (v.tipo === "referencia" ? " · referencia" : "") : "";
     $("#t-igualar").classList.toggle("on", S.igualar);
     $("#t-ab").disabled = !(c && S.prev[c.id] && S.datos.versiones.some((x) => x.id === S.prev[c.id]));
     $("#t-play").classList.toggle("on", !!sonando);
-    document.querySelectorAll(".cancion-cab .redonda").forEach((b) => b.classList.toggle("on", !!sonando && b.closest(".cancion").dataset.id === S.activa));
+    document.querySelectorAll(".fila-cancion").forEach((f) => f.classList.toggle("suena", !!sonando && f.dataset.id === S.activa));
+    if (S.vista) marcarVersiones();
     actualizarReloj();
-    if (S.activa) actualizarCabezal(S.activa);
+    actualizarCabezal();
   }
 
   $("#t-play").addEventListener("click", alternar);
   $("#t-ab").addEventListener("click", alternarAB);
   $("#t-igualar").addEventListener("click", alternarIgualar);
-  $("#t-atras").addEventListener("click", () => { const a = audioActual(); if (a) saltar(a.currentTime - 5); });
-  $("#t-adelante").addEventListener("click", () => { const a = audioActual(); if (a) saltar(a.currentTime + 5); });
+  $("#t-atras").addEventListener("click", () => saltar(tiempoActual() - 5));
+  $("#t-adelante").addEventListener("click", () => saltar(tiempoActual() + 5));
+
+  // ↑ ↓ cambian de versión dentro de la canción (sin perder el punto)
+  function versionVecina(paso) {
+    if (!S.vista) return;
+    const vs = S.datos.versionesDe(S.vista).slice().reverse();
+    const i = vs.findIndex((v) => v.id === S.sel[S.vista]);
+    const j = Math.max(0, Math.min(vs.length - 1, i + paso));
+    if (vs[j]) elegirVersion(S.vista, vs[j].id);
+  }
 
   document.addEventListener("keydown", (ev) => {
     if (ev.target.closest("input,textarea,select,dialog") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
     if (!S.datos || $("#vista-panel").hidden) return;
-    if (ev.code === "Space") { ev.preventDefault(); alternar(); }
-    else if (ev.key === "ArrowLeft") { const a = audioActual(); if (a) saltar(a.currentTime - 5); }
-    else if (ev.key === "ArrowRight") { const a = audioActual(); if (a) saltar(a.currentTime + 5); }
-    else if (/^[1-9]$/.test(ev.key) && S.activa) {
-      const v = S.datos.versionesDe(S.activa)[Number(ev.key) - 1];
-      if (v) elegirVersion(S.activa, v.id);
-    } else if (ev.key === "c" || ev.key === "C") { ev.preventDefault(); prepararComentario(); }
+    if (ev.code === "Space") { ev.preventDefault(); if (!S.activa && S.vista) activar(S.vista); alternar(); }
+    else if (ev.key === "ArrowLeft") saltar(tiempoActual() - 5);
+    else if (ev.key === "ArrowRight") saltar(tiempoActual() + 5);
+    else if (ev.key === "ArrowDown") { ev.preventDefault(); versionVecina(1); }
+    else if (ev.key === "ArrowUp") { ev.preventDefault(); versionVecina(-1); }
+    else if (/^[1-9]$/.test(ev.key) && S.vista) {
+      const v = S.datos.versionesDe(S.vista).slice().reverse()[Number(ev.key) - 1];
+      if (v) elegirVersion(S.vista, v.id);
+    } else if ((ev.key === "c" || ev.key === "C") && S.vista) { ev.preventDefault(); $("#c-texto").focus(); }
     else if (ev.key === "a" || ev.key === "A") alternarAB();
     else if (ev.key === "l" || ev.key === "L") alternarIgualar();
-    else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-      const cs = S.datos.canciones, i = cs.findIndex((c) => c.id === S.activa);
-      const j = Math.max(0, Math.min(cs.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1)));
-      if (cs[j]) { ev.preventDefault(); activar(cs[j].id); cancionEl(cs[j].id)?.scrollIntoView({ block: "nearest" }); }
-    }
   });
 
-  // ---------- comentarios ----------
-  $("#c-autor").value = localStorage.getItem("ent.autor") || "";
-  $("#c-autor").addEventListener("change", (ev) => localStorage.setItem("ent.autor", ev.target.value.trim()));
-  $("#c-todas").addEventListener("change", (ev) => { S.todas = ev.target.checked; pintarComentarios(); });
-  $("#c-tiempo").addEventListener("click", prepararComentario);
-  $("#c-texto").addEventListener("focus", () => { if (!$("#c-texto").value) capturarTiempo(); });
-  $("#c-texto").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); $("#form-comentar").requestSubmit(); } });
-
-  function capturarTiempo() {
-    const a = audioActual();
-    S.tComentario = a ? a.currentTime : 0;
-    $("#c-tiempo").textContent = fmtT(S.tComentario, false);
+  // ---------- firma (quién comenta) ----------
+  // Dueño: su nombre, pedido una vez. Cliente: el nombre del enlace; si el enlace no tiene, lo pide una vez.
+  function firma() {
+    if (S.modo === "cliente") return S.datos?.enlace?.nombre || localStorage.getItem("ent.autor." + S.token) || "";
+    return localStorage.getItem("ent.firma") || "";
   }
-  function prepararComentario() { capturarTiempo(); $("#c-texto").focus(); }
+  const firmaFija = () => S.modo === "cliente" && !!S.datos?.enlace?.nombre;
+  async function pedirFirma() {
+    const r = await pedir("¿Con qué nombre comentas?", [{ n: "nombre", e: "Tu nombre (se guarda en este navegador)", v: firma(), req: true, ph: S.modo === "cliente" ? "Ej. Laura" : "osc[AV]lab" }]);
+    if (!r) return "";
+    const n = r.nombre.slice(0, 60);
+    localStorage.setItem(S.modo === "cliente" ? "ent.autor." + S.token : "ent.firma", n);
+    pintarEscribir();
+    return n;
+  }
+
+  function pintarEscribir() {
+    const d = S.datos, v = versionSel(S.vista);
+    $("#form-comentar").hidden = !v || (S.modo === "cliente" && d.enlace && !d.enlace.permite_comentar);
+    const f = firma(), cont = $("#c-firma");
+    cont.replaceChildren(
+      h("span", { class: "avatar chico" + (S.modo === "dueno" ? " dueno" : "") }, iniciales(f || "?")),
+      f ? h("span", null, f) : h("span", { class: "tenue" }, "sin nombre"),
+      ...(firmaFija() ? [] : [h("button", { type: "button", class: "enlace", onclick: pedirFirma }, f ? "cambiar" : "poner nombre")]));
+    $("#c-tiempo").classList.toggle("fijo", S.tFijo != null);
+    $("#c-tiempo-txt").textContent = fmtT(S.tFijo ?? tiempoActual(), false);
+  }
+
+  // ---------- comentarios ----------
+  $("#c-todas").addEventListener("change", (ev) => { S.todas = ev.target.checked; pintarComentarios(); });
+  $("#c-buscar").addEventListener("input", () => pintarComentarios());
+  $("#c-orden").addEventListener("click", () => {
+    S.orden = S.orden === "tiempo" ? "reciente" : "tiempo";
+    $("#c-orden").textContent = S.orden === "tiempo" ? "por tiempo" : "más recientes";
+    pintarComentarios();
+  });
+  // Chip de tiempo: pulsarlo fija el punto actual (vuelve a pulsar para soltarlo).
+  $("#c-tiempo").addEventListener("click", () => {
+    S.tFijo = S.tFijo == null ? tiempoActual() : null;
+    pintarEscribir();
+    $("#c-texto").focus();
+  });
+  $("#c-texto").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $("#form-comentar").requestSubmit(); }
+    else if (ev.key === "Escape") { ev.target.blur(); }
+  });
 
   $("#form-comentar").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const v = versionSel(S.activa);
+    const v = versionSel(S.vista);
     const texto = $("#c-texto").value.trim();
     if (!v || !texto) return;
-    const autor = $("#c-autor").value.trim();
-    if (!autor) { $("#c-autor").focus(); return estado("Pon tu nombre para comentar", true); }
-    localStorage.setItem("ent.autor", autor);
+    const t = S.tFijo ?? (S.activa === S.vista ? tiempoActual() : 0); // Enter = el punto que suena ahora
+    let autor = firma();
+    if (!autor) autor = await pedirFirma();
+    if (!autor) return;
     try {
-      const datos = { version_id: v.id, t: S.tComentario, texto, autor };
+      const datos = { version_id: v.id, t, texto, autor };
       const r = S.modo === "cliente" ? await api("comentar_cliente", datos) : await api("comentar", { ...datos, privado: $("#c-privado").checked });
       S.datos.comentarios.push(r.comentario);
       $("#c-texto").value = "";
-      pintarComentarios(); pintarMarcas(S.activa);
+      S.tFijo = null;
+      pintarEscribir(); pintarComentarios(); pintarMarcas();
       resaltar(r.comentario.id);
     } catch (e) { estado(e.message, true); }
   });
 
   function pintarComentarios() {
-    const d = S.datos;
-    const lista = $("#c-lista");
+    const d = S.datos, lista = $("#c-lista");
     lista.replaceChildren();
-    if (!d || !S.activa) return;
-    const c = d.canciones.find((x) => x.id === S.activa);
-    const v = versionSel(S.activa);
-    $("#c-titulo").textContent = c ? `Comentarios · ${c.nombre}` : "Comentarios";
-    $("#form-comentar").hidden = !v || (S.modo === "cliente" && d.enlace && !d.enlace.permite_comentar);
-    const vs = d.versionesDe(S.activa);
+    if (!d || !S.vista) return;
+    const v = versionSel(S.vista);
+    const vs = d.versionesDe(S.vista);
     const ids = S.todas ? vs.map((x) => x.id) : v ? [v.id] : [];
-    const coms = d.comentarios.filter((x) => ids.includes(x.version_id)).sort((a, b) => a.t - b.t || a.creado.localeCompare(b.creado));
-    if (!coms.length) lista.append(h("li", { class: "vacio-mini" }, v ? "Sin comentarios en esta versión. Pulsa C mientras escuchas para dejar uno en ese punto." : ""));
+    const q = $("#c-buscar").value.trim().toLowerCase();
+    let coms = d.comentarios.filter((x) => ids.includes(x.version_id));
+    const total = coms.length;
+    if (q) coms = coms.filter((x) => (x.texto + " " + x.autor).toLowerCase().includes(q));
+    coms.sort(S.orden === "reciente" ? (a, b) => b.creado.localeCompare(a.creado) : (a, b) => a.t - b.t || a.creado.localeCompare(b.creado));
+    $("#c-cuenta").textContent = total ? `${total} ${total === 1 ? "comentario" : "comentarios"}` + (q ? ` · ${coms.length} con «${q}»` : "") : "";
+    if (!coms.length) lista.append(h("li", { class: "vacio-mini" }, q ? "Nada coincide." : v ? "Sin comentarios en esta versión. Escribe arriba mientras suena y pulsa Enter: se guarda en ese punto." : ""));
     for (const x of coms) {
       const ver = vs.find((y) => y.id === x.version_id);
+      const puedeEditar = S.modo === "dueno" || x.mio;
       lista.append(h("li", { class: "com" + (x.es_dueno ? " dueno" : "") + (x.resuelto ? " resuelto" : "") + (x.privado ? " privado" : ""), dataset: { id: x.id } },
-        h("button", { class: "t", onclick: () => { if (ver && ver.id !== S.sel[S.activa]) elegirVersion(S.activa, ver.id); saltar(x.t); } }, fmtT(x.t, false)),
+        h("span", { class: "avatar" + (x.es_dueno ? " dueno" : "") }, iniciales(x.autor)),
         h("div", { class: "cuerpo" },
-          h("div", { class: "quien" }, h("b", null, x.autor), S.todas && ver ? h("span", { class: "chip-v tipo-" + ver.tipo }, ver.etiqueta) : null,
-            x.privado ? h("span", { class: "chip-v" }, "interna") : null, h("span", { class: "cuando" }, fmtFecha(x.creado))),
+          h("div", { class: "quien" },
+            h("b", null, x.autor),
+            h("button", { class: "chip-tiempo", title: "Ir a este punto", onclick: () => irA(x) }, h("span", { class: "reloj" }), fmtT(x.t, false)),
+            S.todas && ver ? h("span", { class: "chip-v tipo-" + ver.tipo }, ver.etiqueta) : null,
+            x.privado ? h("span", { class: "chip-v" }, "interna") : null,
+            x.resuelto ? h("span", { class: "chip-v hecho" }, "hecho") : null,
+            h("span", { class: "cuando" }, fmtFecha(x.creado))),
           h("p", null, x.texto),
-          S.modo === "dueno" ? h("div", { class: "acc" },
-            h("button", { class: "enlace", onclick: () => resolverCom(x) }, x.resuelto ? "reabrir" : "hecho"),
-            h("button", { class: "enlace", onclick: () => borrarCom(x) }, "borrar")) : (x.resuelto ? h("div", { class: "acc" }, h("span", { class: "hecho" }, "hecho")) : null))));
+          h("div", { class: "acc" },
+            S.modo === "dueno" ? h("button", { class: "enlace", onclick: () => resolverCom(x) }, x.resuelto ? "reabrir" : "hecho") : null,
+            puedeEditar ? h("button", { class: "enlace", onclick: () => editarCom(x) }, "editar") : null,
+            puedeEditar ? h("button", { class: "enlace", onclick: () => borrarCom(x) }, "borrar") : null))));
     }
+  }
+
+  function irA(x) {
+    if (x.version_id !== S.sel[S.vista]) elegirVersion(S.vista, x.version_id);
+    if (S.activa !== S.vista) activar(S.vista);
+    saltar(x.t);
   }
 
   function resaltar(id) {
@@ -695,13 +817,43 @@
     li.scrollIntoView({ block: "nearest", behavior: "smooth" });
     li.classList.add("resaltado"); setTimeout(() => li.classList.remove("resaltado"), 1500);
   }
+
+  function leerTiempo(s) {
+    s = String(s || "").trim().replace(",", ".");
+    if (!s) return null;
+    const p = s.split(":").map(Number);
+    if (p.some((n) => !Number.isFinite(n) || n < 0)) return null;
+    return p.reduce((a, n) => a * 60 + n, 0);
+  }
+
+  async function editarCom(x) {
+    const ahora = tiempoActual();
+    const r = await pedir("Editar comentario", [
+      { n: "texto", e: "Comentario", t: "textarea", v: x.texto, req: true },
+      { n: "tiempo", e: "Punto (min:seg)", v: fmtT(x.t) },
+      { n: "ahora", e: `Moverlo al punto que suena ahora (${fmtT(ahora)})`, t: "checkbox" },
+    ]);
+    if (!r) return;
+    const t = r.ahora ? ahora : leerTiempo(r.tiempo);
+    if (t == null) return estado("El punto no se entiende: usa min:seg, por ejemplo 1:23.5", true);
+    try {
+      const datos = { id: x.id, texto: r.texto, t };
+      const { comentario } = await api(S.modo === "cliente" ? "editar_comentario_cliente" : "editar_comentario", datos);
+      Object.assign(x, comentario);
+      pintarComentarios(); pintarMarcas(); resaltar(x.id);
+    } catch (e) { estado(e.message, true); }
+  }
   async function resolverCom(x) {
-    try { await api("resolver", { id: x.id, resuelto: !x.resuelto }); x.resuelto = !x.resuelto; pintarComentarios(); pintarMarcas(S.activa); }
+    try { await api("resolver", { id: x.id, resuelto: !x.resuelto }); x.resuelto = !x.resuelto; pintarComentarios(); pintarMarcas(); }
     catch (e) { estado(e.message, true); }
   }
   async function borrarCom(x) {
-    try { await api("borrar", { tipo: "comentario", id: x.id }); S.datos.comentarios = S.datos.comentarios.filter((y) => y.id !== x.id); pintarComentarios(); pintarMarcas(S.activa); }
-    catch (e) { estado(e.message, true); }
+    try {
+      if (S.modo === "cliente") await api("borrar_comentario_cliente", { id: x.id });
+      else await api("borrar", { tipo: "comentario", id: x.id });
+      S.datos.comentarios = S.datos.comentarios.filter((y) => y.id !== x.id);
+      pintarComentarios(); pintarMarcas();
+    } catch (e) { estado(e.message, true); }
   }
 
   // sondeo de comentarios nuevos cada 20 s mientras la pestaña está visible
@@ -709,41 +861,34 @@
     if (!S.datos || document.visibilityState !== "visible" || $("#vista-panel").hidden) return;
     try {
       const r = S.modo === "cliente" ? await api("comentarios_cliente") : await api("comentarios", { proyecto_id: S.proyectoId });
-      if (r.comentarios.length !== S.datos.comentarios.length || r.comentarios.some((c, i) => c.id !== S.datos.comentarios[i]?.id || c.resuelto !== S.datos.comentarios[i]?.resuelto)) {
+      const firmaDe = (cs) => cs.map((c) => `${c.id}:${c.resuelto}:${c.t}:${c.texto.length}`).sort().join("|");
+      if (firmaDe(r.comentarios) !== firmaDe(S.datos.comentarios)) {
         S.datos.comentarios = r.comentarios;
-        pintarComentarios();
-        S.datos.canciones.forEach((c) => pintarMarcas(c.id));
+        if (S.vista) { pintarComentarios(); pintarMarcas(); } else pintarLista();
       }
     } catch { /* silencio: se reintenta */ }
   }, 20000);
 
-  async function recargar() {
-    const t = audioActual()?.currentTime || 0;
-    pararTodo();
-    if (S.modo === "cliente") await abrirCompartido(S.token, S.claveCliente);
-    else await abrirProyecto(S.proyectoId);
-    saltar(t);
-  }
-
   // ---------- canciones y versiones (dueño) ----------
   $("#btn-nueva-cancion").addEventListener("click", async () => {
-    const v = await pedir("Nueva canción", [{ n: "nombre", e: "Nombre", req: true }, { n: "bpm", e: "BPM (vacío = el del proyecto)", t: "number", min: 20, max: 400, step: "0.01" }]);
+    const v = await pedir("Nueva canción", [{ n: "nombre", e: "Nombre", req: true }]);
     if (!v) return;
-    await api("crear", { tipo: "cancion", datos: { ...v, proyecto_id: S.proyectoId, orden: S.datos.canciones.length } });
-    await abrirProyecto(S.proyectoId);
+    const { fila } = await api("crear", { tipo: "cancion", datos: { ...v, proyecto_id: S.proyectoId, orden: S.datos.canciones.length } });
+    await recargarDatos();
+    if (fila?.id) location.hash = `${base()}/t/${fila.id}`;
   });
+  $("#tr-editar").addEventListener("click", () => editarCancion(cancion(S.vista)));
 
   async function editarCancion(c) {
     const v = await pedir("Editar canción", [
       { n: "nombre", e: "Nombre", v: c.nombre, req: true },
-      { n: "bpm", e: "BPM (vacío = el del proyecto)", t: "number", v: c.bpm ?? "", min: 20, max: 400, step: "0.01" },
       { n: "orden", e: "Orden en la lista", t: "number", v: c.orden },
       { n: "borrar", e: "Borrar la canción y todas sus versiones", t: "checkbox" },
     ]);
     if (!v) return;
-    if (v.borrar) await api("borrar", { tipo: "cancion", id: c.id });
+    if (v.borrar) { await api("borrar", { tipo: "cancion", id: c.id }); location.hash = base(); }
     else { delete v.borrar; await api("editar", { tipo: "cancion", id: c.id, datos: v }); }
-    await abrirProyecto(S.proyectoId);
+    await recargarDatos();
   }
 
   async function editarVersion(v) {
@@ -752,12 +897,54 @@
       { n: "tipo", e: "Tipo", t: "select", v: v.tipo, op: [["version", "Versión (v1, v2…)"], ["referencia", `Referencia (${REFERENCIA[S.datos.proyecto.servicio] || "maqueta / rough mix"})`]] },
       { n: "notas", e: "Notas de la versión", t: "textarea", v: v.notas },
       { n: "borrar", e: "Borrar esta versión y su audio", t: "checkbox" },
-    ]);
+    ], v.archivo);
     if (!r) return;
     if (r.borrar) await api("borrar", { tipo: "version", id: v.id });
     else { delete r.borrar; await api("editar", { tipo: "version", id: v.id, datos: r }); }
-    await abrirProyecto(S.proyectoId);
+    await recargarDatos();
   }
+
+  // ---------- exportar marcas (por tiempo real, sin tempo) ----------
+  const nombreArchivo = (s) => s.replace(/[^\p{L}\p{N} _.-]+/gu, "").trim().slice(0, 80) || "cancion";
+  const FORMATOS = {
+    txt: "Lista de texto (h:mm:ss.mmm)",
+    audacity: "Etiquetas de Audacity (.txt)",
+    csv: "Hoja CSV (tiempo, segundos, SMPTE 25 fps)",
+    midi: "MIDI para Live (a 120 BPM fijos: pon el set a 120 y el audio sin Warp)",
+  };
+  $("#tr-exportar").addEventListener("click", async () => {
+    const c = cancion(S.vista);
+    const v = versionSel(c.id);
+    const r = await pedir("Exportar marcas", [
+      { n: "formato", e: "Formato", t: "select", v: localStorage.getItem("ent.formato") || "txt", op: Object.entries(FORMATOS) },
+      { n: "todas", e: "Incluir comentarios de todas las versiones (si no, solo " + (v?.etiqueta || "la elegida") + ")", t: "checkbox", v: false },
+    ], "Las marcas van en minutos y segundos reales, así sirven para temas sin tempo fijo.", { ok: "Descargar" });
+    if (!r) return;
+    localStorage.setItem("ent.formato", r.formato);
+    const vs = S.datos.versionesDe(c.id);
+    const etq = new Map(vs.map((x) => [x.id, x]));
+    const coms = S.datos.comentarios
+      .filter((x) => (r.todas ? etq.has(x.version_id) : x.version_id === v?.id))
+      .sort((a, b) => a.t - b.t)
+      .map((x) => ({ ...x, etiquetaVersion: etq.get(x.version_id)?.etiqueta }));
+    if (!coms.length) return estado("No hay comentarios que exportar", true);
+    const nom = `${nombreArchivo(c.nombre)} - marcas ${r.todas ? "todas" : nombreArchivo(v.etiqueta)}`;
+    const linea = (x) => `${r.todas ? "[" + x.etiquetaVersion + "] " : ""}${x.autor}: ${x.texto}`.replace(/\s+/g, " ");
+    if (r.formato === "txt") {
+      const txt = [`${c.nombre} · ${r.todas ? "todas las versiones" : v.etiqueta}`, ""].concat(coms.map((x) => `${Exportar.hms(x.t)}  ${linea(x)}${x.resuelto ? "  (hecho)" : ""}`)).join("\n");
+      Exportar.descargar(nom + ".txt", txt + "\n", "text/plain;charset=utf-8");
+    } else if (r.formato === "audacity") {
+      const txt = coms.map((x) => `${x.t.toFixed(6)}\t${x.t.toFixed(6)}\t${linea(x)}`).join("\n");
+      Exportar.descargar(nom + " (Audacity).txt", txt + "\n", "text/plain;charset=utf-8");
+    } else if (r.formato === "csv") {
+      const filas = [["Tiempo", "Segundos", "SMPTE 25 fps", "Versión", "Autor", "Comentario", "Estado", "Fecha"]];
+      coms.forEach((x) => filas.push([Exportar.hms(x.t), x.t.toFixed(3), Exportar.smpte(x.t, 25), x.etiquetaVersion, x.autor, x.texto, x.resuelto ? "hecho" : "pendiente", new Date(x.creado).toISOString()]));
+      Exportar.descargar(nom + ".csv", Exportar.csv(filas), "text/csv;charset=utf-8");
+    } else {
+      const bytes = Exportar.midiCancion({ nombre: c.nombre }, r.todas ? vs : [v], coms);
+      Exportar.descargar(nom + ".mid", bytes, "audio/midi");
+    }
+  });
 
   const MIME_EXT = { wav: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", flac: "audio/flac", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg" };
 
@@ -786,7 +973,7 @@
       await subirPut(prep.url, archivo, mime, (p) => estado(`Subiendo ${archivo.name} · ${Math.round(p * 100)} %`), prep.almacen);
       await api("confirmar_version", { cancion_id: c.id, ruta: prep.ruta, almacen: prep.almacen, archivo: archivo.name, mime, bytes: archivo.size, duracion, picos, lufs, pico_db, ...r });
       estado("Versión subida");
-      await abrirProyecto(S.proyectoId);
+      await recargarDatos();
     } catch (e) { estado(e.message, true); }
   }
 
@@ -878,7 +1065,7 @@
     };
     pintarLista();
     const r = await pedir("Compartir proyecto", [
-      { n: "nombre", e: "Nombre del enlace (para ti: «Cliente», «Sello»…)" },
+      { n: "nombre", e: "Nombre del cliente (así firmarán sus comentarios; vacío = cada uno pone el suyo la primera vez)" },
       { n: "clave", e: "Contraseña (opcional)", t: "password" },
       { n: "dias", e: "Caduca en días (0 = nunca)", t: "number", v: 30, min: 0, max: 3650 },
       { n: "permite_comentar", e: "Puede comentar", t: "checkbox", v: true },
@@ -893,32 +1080,6 @@
       $("#btn-compartir").click();
     } catch (e) { estado(e.message, true); }
   });
-
-  // ---------- exportar ----------
-  function datosExport(c) {
-    const vs = S.datos.versionesDe(c.id);
-    const etq = new Map(vs.map((v) => [v.id, v.etiqueta]));
-    const v = versionSel(c.id);
-    const coms = S.datos.comentarios.filter((x) => x.version_id === v?.id).map((x) => ({ ...x, etiquetaVersion: etq.get(x.version_id) }));
-    return { vs, coms, bpm: c.bpm || S.datos.proyecto.bpm || 120 };
-  }
-  const nombreArchivo = (s) => s.replace(/[^\p{L}\p{N} _.-]+/gu, "").trim().slice(0, 80) || "cancion";
-
-  function exportarMidi(c) {
-    const { vs, coms, bpm } = datosExport(c);
-    const bytes = Exportar.midiCancion({ nombre: c.nombre, bpm }, vs, coms);
-    Exportar.descargar(`${nombreArchivo(c.nombre)} - comentarios ${versionSel(c.id).etiqueta}.mid`, bytes, "audio/midi");
-  }
-  function exportarCsv(c) {
-    const vs = S.datos.versionesDe(c.id);
-    const etq = new Map(vs.map((v) => [v.id, v]));
-    const filas = [["Tiempo", "Segundos", "Versión", "Tipo", "Autor", "Comentario", "Estado", "Fecha"]];
-    S.datos.comentarios.filter((x) => etq.has(x.version_id)).sort((a, b) => a.t - b.t).forEach((x) => {
-      const v = etq.get(x.version_id);
-      filas.push([fmtT(x.t), x.t.toFixed(2), v.etiqueta, TIPOS[v.tipo], x.autor, x.texto, x.resuelto ? "hecho" : "pendiente", new Date(x.creado).toISOString()]);
-    });
-    Exportar.descargar(`${nombreArchivo(c.nombre)} - comentarios.csv`, Exportar.csv(filas), "text/csv;charset=utf-8");
-  }
 
   // ---------- diálogo genérico ----------
   function pedir(titulo, campos, subtitulo, extra = {}) {
@@ -962,7 +1123,7 @@
     });
   }
 
-  window.addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(() => S.datos?.canciones.forEach(dibujarCancion), 120); });
+  window.addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(() => { if (S.vista) dibujarTrack(); else if (S.datos) pintarLista(); }, 120); });
   window.addEventListener("hashchange", ruta);
   window.addEventListener("unhandledrejection", (e) => estado(e.reason?.message || "Error", true));
   ruta();
