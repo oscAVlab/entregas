@@ -1252,7 +1252,8 @@
 
   // ---------- compartir: carpeta, proyecto o canción ----------
   const ALCANCE = { carpeta: "carpeta", proyecto: "proyecto", cancion: "canción" };
-  const urlEnlace = (e) => `${location.origin}${location.pathname}#/c/${e.token}`;
+  // Con el Worker de Cloudflare configurado, el enlace lleva su propia vista previa (nombre de lo compartido).
+  const urlEnlace = (e) => (CFG.enlaces ? `${CFG.enlaces.replace(/\/$/, "")}/c/${e.token}` : `${location.origin}${location.pathname}#/c/${e.token}`);
   function describirEnlace(e) {
     const cad = e.caduca ? (new Date(e.caduca) < new Date() ? "caducado" : "hasta " + new Date(e.caduca).toLocaleDateString("es-ES")) : "sin caducidad";
     const visto = e.visitas ? `${e.visitas} ${e.visitas === 1 ? "visita" : "visitas"}, última ${fmtFecha(e.ultimo_acceso)}` : "sin abrir todavía";

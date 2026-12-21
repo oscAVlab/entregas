@@ -2,7 +2,9 @@
 window.ENTREGAS = {
   funcion: "https://ywhbfohkfxsrqrgirtlp.supabase.co/functions/v1/entregas",
   maxMB: 50, // límite por archivo del plan gratis de Supabase
-  version: "0.7",
+  version: "0.7.1",
+  // Dirección del Worker de Cloudflare que da a cada enlace su vista previa (vacío = enlace directo a esta web)
+  enlaces: "",
 };
 
 // Anti-clickjacking: GitHub Pages no deja poner cabeceras, así que la página se niega a vivir dentro de un iframe.
