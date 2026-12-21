@@ -213,7 +213,10 @@
   });
 
   async function editarCarpeta(c) {
-    const v = await pedir("Carpeta", [{ n: "nombre", e: "Nombre", v: c.nombre, req: true }, { n: "borrar", e: "Borrar la carpeta (los proyectos pasan a «Sin carpeta»)", t: "checkbox" }]);
+    // La portada de la carpeta se cambia al momento (no espera a «Aceptar»); la usan sus proyectos sin portada propia.
+    const antes = h("div", { class: "dlg-portada" }, cajaPortada({ tipo: "carpeta", id: c.id, propia: c.portada_url, clase: "media" }),
+      h("p", { class: "sub" }, "Portada de la carpeta. Sale en el enlace y en los proyectos que no tengan una propia."));
+    const v = await pedir("Carpeta", [{ n: "nombre", e: "Nombre", v: c.nombre, req: true }, { n: "borrar", e: "Borrar la carpeta (los proyectos pasan a «Sin carpeta»)", t: "checkbox" }], null, { antes });
     if (!v) return;
     if (v.borrar) await api("borrar", { tipo: "carpeta", id: c.id });
     else await api("editar", { tipo: "carpeta", id: c.id, datos: { nombre: v.nombre } });
@@ -251,6 +254,76 @@
     await api("editar", { tipo: "proyecto", id: p.id, datos: v });
     await cargarArbol(); await recargarDatos();
   });
+
+  // ---------- portadas ----------
+  // La imagen se recorta a un cuadrado de 1000 px y se sube como JPEG (cabe en la vista previa de WhatsApp).
+  async function cuadrado(archivo) {
+    const bmp = await createImageBitmap(archivo);
+    const lado = Math.min(bmp.width, bmp.height), N = Math.min(1000, lado);
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = N;
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#0D0D0C"; ctx.fillRect(0, 0, N, N); // PNG con transparencia → fondo tinta
+    ctx.drawImage(bmp, (bmp.width - lado) / 2, (bmp.height - lado) / 2, lado, lado, 0, 0, N, N);
+    bmp.close?.();
+    return new Promise((ok, mal) => cv.toBlob((b) => (b ? ok(b) : mal(new Error("No se pudo leer la imagen"))), "image/jpeg", 0.85));
+  }
+  const esImagen = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|avif)$/i.test(f.name);
+  // Busca el objeto en los datos cargados para actualizar su portada sin recargar (no corta el audio).
+  function objetoPortada(tipo, id) {
+    if (tipo === "carpeta") return S.arbol?.carpetas.find((k) => k.id === id);
+    if (tipo === "proyecto") return S.datos?.proyecto.id === id ? S.datos.proyecto : null;
+    return S.datos?.canciones.find((c) => c.id === id);
+  }
+  function repintarPortadas() {
+    if (S.modo !== "dueno" || $("#vista-panel").hidden) return;
+    if (S.datos) mostrar(S.vista);
+  }
+  async function ponerPortada(tipo, id, archivo) {
+    if (!esImagen(archivo)) return estado("Eso no es una imagen (usa JPG, PNG o WebP)", true);
+    try {
+      estado("Preparando portada…");
+      const blob = await cuadrado(archivo);
+      const { ruta, url } = await api("preparar_portada", { tipo, id });
+      await subirPut(url, blob, "image/jpeg", () => {}, "sb");
+      await api("confirmar_portada", { tipo, id, ruta });
+      const o = objetoPortada(tipo, id);
+      if (o) o.portada_url = URL.createObjectURL(blob);
+      if (tipo === "carpeta" && S.datos?.proyecto.carpeta_id === id) S.datos.proyecto.carpeta_portada_url = o?.portada_url;
+      repintarPortadas();
+      estado("Portada guardada");
+      return o?.portada_url;
+    } catch (e) { estado(e.message, true); }
+  }
+  async function quitarPortada(tipo, id) {
+    try {
+      await api("quitar_portada", { tipo, id });
+      const o = objetoPortada(tipo, id);
+      if (o) o.portada_url = null;
+      if (tipo === "carpeta" && S.datos?.proyecto.carpeta_id === id) S.datos.proyecto.carpeta_portada_url = null;
+      repintarPortadas();
+      estado("Portada quitada");
+    } catch (e) { estado(e.message, true); }
+  }
+  // Recuadro de portada. Dueño: clic o soltar una imagen para cambiarla. Cliente: solo se ve si hay imagen.
+  // propia = la del objeto; heredada = la que se ve por defecto (proyecto o carpeta).
+  function cajaPortada({ tipo, id, propia, heredada, clase = "", deQuien = "" }) {
+    const url = propia || heredada;
+    if (S.modo !== "dueno") return url ? h("img", { class: "portada " + clase, src: url, alt: "" }) : null;
+    const inp = h("input", { type: "file", accept: "image/*", hidden: true, onchange: () => inp.files[0] && ponerPortada(tipo, id, inp.files[0]) });
+    const caja = h("div", {
+      class: "portada editable " + clase + (url ? "" : " vacia") + (!propia && heredada ? " heredada" : ""),
+      title: propia ? "Cambiar portada (clic o suelta una imagen)" : heredada ? `Usa la portada ${deQuien}. Clic o suelta una imagen para ponerle una propia` : "Poner portada (clic o suelta una imagen)",
+      onclick: (ev) => { if (!ev.target.closest(".portada-quitar")) inp.click(); },
+      ondragover: (ev) => { ev.preventDefault(); ev.stopPropagation(); caja.classList.add("soltar"); },
+      ondragleave: () => caja.classList.remove("soltar"),
+      ondrop: (ev) => { ev.preventDefault(); ev.stopPropagation(); caja.classList.remove("soltar"); capaN = 0; $("#capa-soltar").hidden = true; const f = ev.dataTransfer.files[0]; if (f) ponerPortada(tipo, id, f); },
+    },
+      url ? h("img", { src: url, alt: "" }) : h("span", { class: "portada-mas" }, "+ Portada"),
+      propia ? h("button", { type: "button", class: "portada-quitar", title: "Quitar portada", onclick: () => quitarPortada(tipo, id) }, "×") : null,
+      inp);
+    return caja;
+  }
 
   // ---------- cargar proyecto ----------
   async function abrirProyecto(id) {
@@ -356,7 +429,7 @@
   }
 
   // ---------- portada del cliente ----------
-  function bienvenida(titulo, detalle) {
+  function bienvenida(titulo, detalle, portada) {
     const e = S.enlace || {};
     const disponible = e.caduca ? "Disponible hasta el " + new Date(e.caduca).toLocaleDateString("es-ES", { day: "numeric", month: "long" }) + "." : "";
     return [
@@ -369,6 +442,7 @@
         e.permite_comentar ? h("li", null, h("b", null, "Comenta. "), "Escribe lo que oyes y pulsa Enter: queda marcado en ese segundo. Luego puedes editarlo.") : null,
         e.permite_descarga ? h("li", null, h("b", null, "Descarga. "), "Cada versión tiene su botón de descarga.") : null),
       disponible ? h("p", { class: "bv-detalle" }, disponible) : null,
+      portada ? h("img", { class: "portada bv-portada", src: portada, alt: "" }) : null,
     ];
   }
   function pintarBienvenida() {
@@ -376,7 +450,8 @@
     const d = S.datos;
     const ver = S.modo === "cliente" && d && !S.vista && !d.carpeta;
     caja.hidden = !ver;
-    if (ver) caja.replaceChildren(...bienvenida(`${d.proyecto.nombre}${d.proyecto.cliente ? " · " + d.proyecto.cliente : ""}`, SERVICIOS[d.proyecto.servicio]).filter(Boolean));
+    caja.classList.toggle("con-portada", !!(d?.proyecto.portada_url || d?.proyecto.carpeta_portada_url));
+    if (ver) caja.replaceChildren(...bienvenida(`${d.proyecto.nombre}${d.proyecto.cliente ? " · " + d.proyecto.cliente : ""}`, SERVICIOS[d.proyecto.servicio], d.proyecto.portada_url || d.proyecto.carpeta_portada_url).filter(Boolean));
     // En la vista de una canción el cliente ve un recordatorio corto (se puede cerrar)
     const pista = $("#pista-cliente");
     pista.hidden = !(S.modo === "cliente" && S.vista && d?.enlace?.permite_comentar && !localStorage.getItem("ent.pista"));
@@ -391,12 +466,13 @@
     $("#vista-carpeta").hidden = false;
     $("#ruta").textContent = k.carpeta?.nombre || "";
     document.title = `${k.carpeta?.nombre || "Carpeta"} · Ferro`;
-    $("#bv-carpeta").replaceChildren(...bienvenida(k.carpeta?.nombre || "", `${k.proyectos.length} ${k.proyectos.length === 1 ? "proyecto" : "proyectos"}`).filter(Boolean));
+    $("#bv-carpeta").classList.toggle("con-portada", !!k.carpeta?.portada_url);
+    $("#bv-carpeta").replaceChildren(...bienvenida(k.carpeta?.nombre || "", `${k.proyectos.length} ${k.proyectos.length === 1 ? "proyecto" : "proyectos"}`, k.carpeta?.portada_url).filter(Boolean));
     const cont = $("#proyectos-carpeta");
     cont.replaceChildren();
     if (!k.proyectos.length) cont.append(h("div", { class: "vacio" }, "Esta carpeta está vacía de momento."));
     k.proyectos.forEach((p, i) => cont.append(h("a", { class: "fila-cancion fila-proy", href: `#/c/${S.token}/p/${p.id}`, dataset: { servicio: p.servicio } },
-      h("span", { class: "num" }, String(i + 1).padStart(2, "0")),
+      numOPortada(i, p.portada_url || k.carpeta?.portada_url),
       h("span", { class: "fc-nombre" }, h("b", null, p.nombre), h("span", null, [SERVICIOS[p.servicio], p.cliente].filter(Boolean).join(" · "))),
       h("span", { class: "fc-dato" }, `${p.canciones} ${p.canciones === 1 ? "canción" : "canciones"}`),
       h("span", { class: "fc-dato" }, p.ultima ? "act. " + new Date(p.ultima).toLocaleDateString("es-ES", { day: "numeric", month: "short" }) : ""),
@@ -465,9 +541,17 @@
   }
 
   // ---------- lista de canciones ----------
+  // En las filas: miniatura si hay portada propia; si no, el número.
+  function numOPortada(i, url) {
+    return url ? h("span", { class: "num con-mini" }, h("img", { class: "portada mini", src: url, alt: "" })) : h("span", { class: "num" }, String(i + 1).padStart(2, "0"));
+  }
   function pintarLista() {
     const d = S.datos, p = d.proyecto, esDueno = S.modo === "dueno";
     $("#p-nombre").textContent = p.nombre;
+    const pp = cajaPortada({ tipo: "proyecto", id: p.id, propia: p.portada_url, heredada: p.carpeta_portada_url, deQuien: "de la carpeta", clase: "media" });
+    // El cliente ya ve la portada en la bienvenida; en la cabecera solo si la bienvenida no sale.
+    $("#p-portada").replaceChildren(...(pp && (esDueno || $("#bienvenida").hidden) ? [pp] : []));
+    $("#p-portada").hidden = !$("#p-portada").firstChild;
     const meta = [SERVICIOS[p.servicio], p.cliente, `${d.canciones.length} ${d.canciones.length === 1 ? "canción" : "canciones"}`];
     if (S.modo === "cliente" && d.enlace?.caduca) meta.push("disponible hasta " + new Date(d.enlace.caduca).toLocaleDateString("es-ES"));
     $("#p-meta").textContent = meta.filter(Boolean).join(" · ");
@@ -483,7 +567,7 @@
       const vs = d.versionesDe(c.id), v = vs[vs.length - 1];
       const nCom = d.comentarios.filter((x) => vs.some((y) => y.id === x.version_id)).length;
       const fila = h("a", { class: "fila-cancion" + (c.id === S.activa && sonando ? " suena" : ""), href: `${base()}/t/${c.id}`, dataset: { id: c.id } },
-        h("span", { class: "num" }, String(i + 1).padStart(2, "0")),
+        numOPortada(i, c.portada_url),
         h("span", { class: "fc-nombre" }, h("b", null, c.nombre),
           h("span", null, vs.length ? `${vs.length} ${vs.length === 1 ? "versión" : "versiones"} · última ${v.etiqueta}` : "sin versiones")),
         h("span", { class: "mini-onda" }, h("canvas")),
@@ -507,6 +591,9 @@
     $("#t-volver").href = S.modo === "cliente" && S.datos.canciones.length === 1 && S.datos.carpeta ? `#/c/${S.token}` : base();
     $("#tr-proy").textContent = [p.nombre, SERVICIOS[p.servicio], p.cliente].filter(Boolean).join(" · ");
     $("#tr-nombre").textContent = c.nombre;
+    const tp = cajaPortada({ tipo: "cancion", id: c.id, propia: c.portada_url, heredada: p.portada_url || p.carpeta_portada_url, deQuien: p.portada_url ? "del proyecto" : "de la carpeta", clase: "media" });
+    $("#tr-portada").replaceChildren(...(tp ? [tp] : []));
+    $("#tr-portada").hidden = !tp;
     pintarVersiones();
     dibujarTrack();
     pintarEscribir();
@@ -1162,9 +1249,9 @@
     capaN++;
     const capa = $("#capa-soltar");
     capa.hidden = false;
-    $("#capa-texto").textContent = !S.datos ? "Abre un proyecto para soltar audios"
+    $("#capa-texto").textContent = !S.datos ? "Abre un proyecto para soltar audios (o una imagen en la portada)"
       : S.vista ? `Suelta para añadir versiones a «${cancion(S.vista).nombre}»`
-      : `Suelta para subir a «${S.datos.proyecto.nombre}» (o sobre una canción para añadirle versiones)`;
+      : `Suelta para subir a «${S.datos.proyecto.nombre}» (o sobre una canción para añadirle versiones). Una imagen = portada.`;
   });
   document.addEventListener("dragleave", (ev) => { if (!llevaArchivos(ev)) return; if (--capaN <= 0) { capaN = 0; $("#capa-soltar").hidden = true; } });
   document.addEventListener("dragover", (ev) => {
@@ -1181,6 +1268,8 @@
     document.querySelectorAll(".fila-cancion.soltar").forEach((f) => f.classList.remove("soltar"));
     if (S.modo !== "dueno" || !S.datos) return;
     const archivos = ev.dataTransfer.files;
+    // Una imagen suelta en cualquier parte: portada de la canción abierta o del proyecto.
+    if (archivos.length && [...archivos].every(esImagen)) return S.vista ? ponerPortada("cancion", S.vista, archivos[0]) : ponerPortada("proyecto", S.datos.proyecto.id, archivos[0]);
     if (S.vista) subirVersiones(cancion(S.vista), archivos);
     else if (fila) subirVersiones(cancion(fila.dataset.id), archivos);
     else crearDesdeArchivos(archivos);

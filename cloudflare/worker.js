@@ -1,4 +1,4 @@
-// osc[AV]lab Ferro · Worker de Cloudflare "ferro" v0.1
+// osc[AV]lab Ferro · Worker de Cloudflare "ferro" v0.2 (portadas)
 // Sirve los enlaces de cliente con su propia vista previa (título = canción, proyecto o carpeta)
 // y redirige al instante a la web de Ferro. WhatsApp y compañía no ejecutan JavaScript ni leen
 // lo que va detrás de «#», por eso hace falta esta página intermedia.
@@ -13,6 +13,13 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 export default {
   async fetch(req) {
     const url = new URL(req.url);
+    // Portada del enlace (la pide WhatsApp al leer og:image)
+    const mi = url.pathname.match(/^\/c\/([A-Za-z0-9_-]{30,60})\/portada\.jpg$/);
+    if (mi) {
+      const r = await fetch(`${VISTA}?t=${mi[1]}&img=1`);
+      if (!r.ok) return Response.redirect(IMAGEN, 302);
+      return new Response(r.body, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" } });
+    }
     const m = url.pathname.match(/^\/c\/([A-Za-z0-9_-]{30,60})\/?$/);
     if (!m) return Response.redirect(WEB, 302);
     const token = m[1];
@@ -38,10 +45,16 @@ export default {
 <meta property="og:site_name" content="osc[AV]lab Ferro">
 <meta property="og:title" content="${esc(titulo)}">
 <meta property="og:description" content="${esc(detalle)}">
-<meta property="og:image" content="${IMAGEN}">
+${info.imagen
+  ? `<meta property="og:image" content="${url.origin}/c/${token}/portada.jpg?v=${esc(info.imagen)}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1000">
+<meta property="og:image:height" content="1000">
+<meta name="twitter:card" content="summary">`
+  : `<meta property="og:image" content="${IMAGEN}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:card" content="summary_large_image">`}
 <meta http-equiv="refresh" content="0;url=${esc(destino)}">
 <link rel="icon" href="https://oscavlab.github.io/entregas/img/icono-32.png">
 <style>body{margin:0;background:#0D0D0C;color:#F4F1EA;font:15px -apple-system,Helvetica,Arial,sans-serif;display:grid;place-items:center;height:100vh}a{color:#A8E6DF}</style>

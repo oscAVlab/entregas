@@ -170,3 +170,11 @@ create index if not exists ent_enl_canc on public.ent_enlaces(cancion_id);
 create index if not exists ent_enl_proy on public.ent_enlaces(proyecto_id);
 alter table public.ent_enlaces add column if not exists visitas int not null default 0;
 alter table public.ent_enlaces add column if not exists ultimo_acceso timestamptz;
+
+-- ---------- v0.8: portadas (carpeta, proyecto, canción) ----------
+alter table public.ent_carpetas  add column if not exists portada text;
+alter table public.ent_proyectos add column if not exists portada text;
+alter table public.ent_canciones add column if not exists portada text;
+-- El bucket sigue privado; solo se añade JPEG (la web convierte cualquier imagen a JPEG cuadrado).
+update storage.buckets set allowed_mime_types = array_append(allowed_mime_types, 'image/jpeg')
+ where id = 'entregas' and not ('image/jpeg' = any(allowed_mime_types));

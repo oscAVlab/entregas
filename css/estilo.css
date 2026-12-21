@@ -352,3 +352,32 @@ hr { border: 0; border-top: 1px solid var(--linea); width: 100%; margin: 4px 0; 
 }
 .plegar { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .carpeta-cab .tecla.mini { padding: 3px 5px; }
+
+/* ---------- v0.8: portadas ---------- */
+.portada { display: block; object-fit: cover; border-radius: 3px; background: var(--ink-3); }
+img.portada { border: 1px solid #000; box-shadow: 0 1px 0 rgba(255,255,255,.04); }
+.portada.media { width: 84px; height: 84px; flex: none; }
+.portada.mini { width: 34px; height: 34px; }
+.fila-cancion .num.con-mini { display: flex; }
+.portada.editable { position: relative; cursor: pointer; overflow: hidden; border: 1px solid var(--linea-2); }
+.portada.editable img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.portada.editable.vacia { border-style: dashed; display: grid; place-items: center; }
+.portada-mas { font-size: 11px; color: var(--mute); text-align: center; padding: 4px; }
+.portada.editable:hover { border-color: var(--turq); }
+.portada.editable:hover .portada-mas { color: var(--turq-soft); }
+.portada.editable.heredada img { opacity: .45; filter: grayscale(.6); }
+.portada.editable.soltar { outline: 2px dashed var(--turq); outline-offset: 2px; }
+.portada-quitar { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; line-height: 18px; padding: 0; border-radius: 2px;
+  border: 1px solid #000; background: rgba(13,13,12,.85); color: var(--paper); font-size: 14px; cursor: pointer; display: none; }
+.portada.editable:hover .portada-quitar { display: block; }
+.proyecto-cab { align-items: center; }
+.dlg-portada { display: flex; gap: 14px; align-items: center; }
+.dlg-portada .sub { margin: 0; }
+.bienvenida.con-portada { display: grid; grid-template-columns: 1fr 150px; column-gap: 24px; }
+.bienvenida.con-portada > * { grid-column: 1; }
+.bienvenida.con-portada > .bv-portada { grid-column: 2; grid-row: 1 / span 8; width: 150px; height: 150px; align-self: start; }
+@media (max-width: 980px) {
+  .portada.media { width: 60px; height: 60px; }
+  .bienvenida.con-portada { grid-template-columns: 1fr 84px; column-gap: 14px; }
+  .bienvenida.con-portada > .bv-portada { width: 84px; height: 84px; }
+}

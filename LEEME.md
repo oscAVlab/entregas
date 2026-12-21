@@ -51,6 +51,14 @@ Si la función tiene los secretos de R2, los audios nuevos van a R2 (hasta ~5 GB
 3. R2 → Manage API tokens → Create API token → permiso *Object Read & Write*, solo el bucket `entregas`. Copia Access Key ID, Secret Access Key y tu Account ID.
 4. Supabase → Edge Functions → Secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`.
 
+## Portadas y vista previa de enlaces (v0.8)
+- Cada carpeta, proyecto y canción puede tener portada: clic en el recuadro «+ Portada» o suelta una imagen en la página
+  (en una canción abierta = portada de la canción; en la lista = del proyecto; la de carpeta, en «editar» de la carpeta).
+- La web la recorta a un cuadrado JPEG de 1000 px y la guarda en el bucket privado de Supabase (`portadas/…`).
+- Si una canción no tiene portada usa la del proyecto, y si no la de la carpeta.
+- Al pegar un enlace en WhatsApp sale el nombre y la portada: el Worker de Cloudflare `cloudflare/worker.js`
+  sirve `/c/<token>` con las etiquetas og y `/c/<token>/portada.jpg`. Tras cambiar el Worker hay que pegarlo de nuevo en Cloudflare.
+
 ## Límites del plan gratis
 
 - 1 GB de almacenamiento y 50 MB por archivo. Un WAV estéreo 24/48 de 5 min pesa ~86 MB: para escucha sube **FLAC** (~50–60 %) o **MP3 320**. Si se queda corto: Supabase Pro (100 GB) o mover los audios a Cloudflare R2.

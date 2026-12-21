@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas · Edge Function "entregas" v0.6
+// osc[AV]lab Entregas · Edge Function "entregas" v0.7 (portadas)
 // Única puerta entre la web (GitHub Pages) y Supabase.
 // - La web NO lleva ninguna clave: habla solo con esta función.
 // - La service role vive aquí (variable de entorno del servidor, nunca en el repo).
@@ -169,6 +169,30 @@ async function borrarArchivos(vs: { ruta: string; almacen: string }[]) {
 }
 
 // ---------- sesión del dueño ----------
+// ---------- portadas (imágenes JPEG pequeñas, siempre en Supabase Storage) ----------
+const TABLA_PORTADA: Record<string, string> = { carpeta: "ent_carpetas", proyecto: "ent_proyectos", cancion: "ent_canciones" };
+// Devuelve un mapa ruta → URL firmada (2 h) para todas las rutas dadas de una vez.
+async function urlsPortadas(rutas: (string | null | undefined)[]) {
+  const unicas = [...new Set(rutas.filter(Boolean))] as string[];
+  const m = new Map<string, string>();
+  if (!unicas.length) return m;
+  const { data } = await db.storage.from(BUCKET).createSignedUrls(unicas, 7200);
+  for (const x of data ?? []) if (x.path && x.signedUrl) m.set(x.path, x.signedUrl);
+  return m;
+}
+// Cambia { portada: ruta } por { portada_url } (nunca se devuelve la ruta interna).
+function ponerPortada(o: Record<string, any> | null, m: Map<string, string>) {
+  if (!o) return o;
+  const r = o.portada;
+  delete o.portada;
+  o.portada_url = r ? m.get(r) ?? null : null;
+  return o;
+}
+async function borrarPortadas(rutas: (string | null | undefined)[]) {
+  const r = rutas.filter(Boolean) as string[];
+  if (r.length) await db.storage.from(BUCKET).remove(r);
+}
+
 async function dueno(req: Request): Promise<string> {
   const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (!jwt) throw new Fallo(401, "Sesión requerida");
@@ -198,9 +222,9 @@ async function enlaceValido(token: unknown, clave: unknown, ip: string) {
 
 // ---------- lectura de un proyecto ----------
 async function cargarProyecto(proyectoId: string, enlaceId: string | null, permiteDescarga: boolean, cancionId: string | null = null) {
-  const proyecto = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,notas,carpeta_id,creado").eq("id", proyectoId).maybeSingle());
+  const proyecto = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,notas,carpeta_id,creado,portada").eq("id", proyectoId).maybeSingle());
   if (!proyecto) throw new Fallo(404, "Proyecto no encontrado");
-  let cq = db.from("ent_canciones").select("id,nombre,orden,creado").eq("proyecto_id", proyectoId);
+  let cq = db.from("ent_canciones").select("id,nombre,orden,creado,portada").eq("proyecto_id", proyectoId);
   if (cancionId) cq = cq.eq("id", cancionId);
   const canciones = q(await cq.order("orden").order("creado")) ?? [];
   const idsC = canciones.map((c: { id: string }) => c.id);
@@ -214,6 +238,12 @@ async function cargarProyecto(proyectoId: string, enlaceId: string | null, permi
     delete v.ruta; delete v.almacen;
   }
   const comentarios = await cargarComentarios(versiones.map((v: { id: string }) => v.id), enlaceId);
+  // Portadas: la de cada canción, la del proyecto y, de respaldo, la de su carpeta.
+  const k = proyecto.carpeta_id ? q(await db.from("ent_carpetas").select("portada").eq("id", proyecto.carpeta_id).maybeSingle()) : null;
+  const m = await urlsPortadas([proyecto.portada, k?.portada, ...canciones.map((c: any) => c.portada)]);
+  ponerPortada(proyecto, m);
+  proyecto.carpeta_portada_url = k?.portada ? m.get(k.portada) ?? null : null;
+  canciones.forEach((c: any) => ponerPortada(c, m));
   return { proyecto, canciones, versiones, comentarios };
 }
 
@@ -264,7 +294,9 @@ async function idsVersionesEnlace(e: Enlace, soloProyecto: string | null = null)
 }
 async function resumenProyectos(pids: string[]) {
   if (!pids.length) return [];
-  const ps = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,creado").in("id", pids).order("creado", { ascending: false })) ?? [];
+  const ps = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,creado,portada").in("id", pids).order("creado", { ascending: false })) ?? [];
+  const mp = await urlsPortadas(ps.map((p: any) => p.portada));
+  ps.forEach((p: any) => ponerPortada(p, mp));
   const cs = q(await db.from("ent_canciones").select("id,proyecto_id").in("proyecto_id", pids)) ?? [];
   const vs = cs.length ? q(await db.from("ent_versiones").select("cancion_id,creado").in("cancion_id", cs.map((c: { id: string }) => c.id))) ?? [] : [];
   const deC = new Map(cs.map((c: { id: string; proyecto_id: string }) => [c.id, c.proyecto_id]));
@@ -369,14 +401,16 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
     if (!b.proyecto) await db.from("ent_enlaces").update({ visitas: (e.visitas ?? 0) + 1, ultimo_acceso: new Date().toISOString() }).eq("id", e.id);
     let carpeta = null;
     if (e.carpeta_id) {
-      carpeta = q(await db.from("ent_carpetas").select("nombre").eq("id", e.carpeta_id).maybeSingle());
+      carpeta = q(await db.from("ent_carpetas").select("nombre,portada").eq("id", e.carpeta_id).maybeSingle());
+      ponerPortada(carpeta, await urlsPortadas([carpeta?.portada]));
       if (!b.proyecto) return { carpeta, proyectos: await resumenProyectos(await proyectosDeEnlace(e)), enlace };
     }
     const pid = await proyectoDeEnlace(e, b.proyecto);
     const datos = await cargarProyecto(pid, e.id, e.permite_descarga, e.cancion_id);
     return {
       ...datos,
-      proyecto: { id: pid, nombre: datos.proyecto.nombre, cliente: datos.proyecto.cliente, servicio: datos.proyecto.servicio, notas: datos.proyecto.notas },
+      proyecto: { id: pid, nombre: datos.proyecto.nombre, cliente: datos.proyecto.cliente, servicio: datos.proyecto.servicio, notas: datos.proyecto.notas,
+        portada_url: datos.proyecto.portada_url, carpeta_portada_url: datos.proyecto.carpeta_portada_url },
       carpeta, enlace,
     };
   },
@@ -439,7 +473,9 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
     return { maxMB: MAX_MB, almacen: USA_R2 ? "r2" : "sb" };
   },
   async arbol() {
-    const carpetas = q(await db.from("ent_carpetas").select("id,nombre,orden").order("orden").order("nombre")) ?? [];
+    const carpetas = q(await db.from("ent_carpetas").select("id,nombre,orden,portada").order("orden").order("nombre")) ?? [];
+    const mk = await urlsPortadas(carpetas.map((k: any) => k.portada));
+    carpetas.forEach((k: any) => ponerPortada(k, mk));
     const proyectos = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,carpeta_id,creado").order("creado", { ascending: false })) ?? [];
     return { carpetas, proyectos };
   },
@@ -474,9 +510,14 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
       const c = q(await db.from("ent_canciones").select("id").eq("proyecto_id", i)) ?? [];
       rutas = await rutasDe("cancion_id", c.map((x: { id: string }) => x.id));
     } else if (tipo !== "carpeta" && tipo !== "comentario" && tipo !== "enlace") throw new Fallo(400, "Tipo no válido");
+    // Portadas que se quedarían huérfanas.
+    let portadas: string[] = [];
+    if (TABLA_PORTADA[tipo]) portadas.push(...((q(await db.from(TABLA_PORTADA[tipo]).select("portada").eq("id", i)) ?? []).map((x: any) => x.portada)));
+    if (tipo === "proyecto") portadas.push(...((q(await db.from("ent_canciones").select("portada").eq("proyecto_id", i)) ?? []).map((x: any) => x.portada)));
     const tabla = { version: "ent_versiones", cancion: "ent_canciones", proyecto: "ent_proyectos", carpeta: "ent_carpetas", comentario: "ent_comentarios", enlace: "ent_enlaces" }[tipo]!;
     q(await db.from(tabla).delete().eq("id", i));
     await borrarArchivos(rutas);
+    await borrarPortadas(portadas);
     return { ok: true };
   },
   async preparar_subida({ b, uid }) {
@@ -527,6 +568,39 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
   },
   async resolver({ b }) {
     return { fila: q(await db.from("ent_comentarios").update({ resuelto: !!b.resuelto }).eq("id", id(b.id)).select("id,resuelto").single()) };
+  },
+  // Portada de una carpeta, proyecto o canción: la web la recorta a un cuadrado JPEG antes de subirla.
+  async preparar_portada({ b, uid }) {
+    await limite(`portada:${uid}`, 30, 600);
+    const tabla = TABLA_PORTADA[String(b.tipo)];
+    if (!tabla) throw new Fallo(400, "Tipo no válido");
+    const i = id(b.id);
+    if (!q(await db.from(tabla).select("id").eq("id", i).maybeSingle())) throw new Fallo(404, "No encontrado");
+    const ruta = `portadas/${b.tipo}/${i}/${crypto.randomUUID()}.jpg`;
+    const s = q(await db.storage.from(BUCKET).createSignedUploadUrl(ruta));
+    return { ruta, url: s.signedUrl };
+  },
+  async confirmar_portada({ b }) {
+    const tabla = TABLA_PORTADA[String(b.tipo)];
+    if (!tabla) throw new Fallo(400, "Tipo no válido");
+    const i = id(b.id);
+    const ruta = String(b.ruta ?? "");
+    if (!new RegExp(`^portadas/${b.tipo}/${i}/[0-9a-f-]{36}\\.jpg$`).test(ruta)) throw new Fallo(400, "Ruta no válida");
+    if (!(await existe(ruta, "sb"))) throw new Fallo(400, "La imagen no llegó a subirse");
+    const antes = q(await db.from(tabla).select("portada").eq("id", i).maybeSingle());
+    if (!antes) throw new Fallo(404, "No encontrado");
+    q(await db.from(tabla).update({ portada: ruta }).eq("id", i));
+    if (antes.portada && antes.portada !== ruta) await borrarPortadas([antes.portada]);
+    return { ok: true };
+  },
+  async quitar_portada({ b }) {
+    const tabla = TABLA_PORTADA[String(b.tipo)];
+    if (!tabla) throw new Fallo(400, "Tipo no válido");
+    const i = id(b.id);
+    const antes = q(await db.from(tabla).select("portada").eq("id", i).maybeSingle());
+    q(await db.from(tabla).update({ portada: null }).eq("id", i));
+    await borrarPortadas([antes?.portada]);
+    return { ok: true };
   },
   async crear_enlace({ b }) {
     // Alcance: carpeta_id, cancion_id (su proyecto se deduce) o proyecto_id.
