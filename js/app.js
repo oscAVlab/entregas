@@ -3,6 +3,7 @@
 (function () {
   "use strict";
   const CFG = window.ENTREGAS;
+  const APP = window.ferroApp || null; // presente solo dentro de Ferro.app
   const $ = (s, r = document) => r.querySelector(s);
   const SERVICIOS = { produ: "Producción", mix: "Mezcla", master: "Máster" };
   const REFERENCIA = { produ: "Maqueta", mix: "Rough mix", master: "Mix" }; // nombre típico de la referencia según el servicio
@@ -1082,7 +1083,7 @@
     estado(`${rotulo}Analizando ${archivo.name}…`);
     const { picos, duracion, lufs, pico_db } = await analizar(archivo);
     const prep = await api("preparar_subida", { cancion_id: c.id, archivo: archivo.name, mime, bytes: archivo.size });
-    await subirPut(prep.url, archivo, mime, (p) => estado(`${rotulo}Subiendo ${archivo.name} · ${Math.round(p * 100)} %`), prep.almacen);
+    await subirPut(prep.url, archivo, mime, (p) => { estado(`${rotulo}Subiendo ${archivo.name} · ${Math.round(p * 100)} %`); APP?.progreso(Math.min(0.999, p)); }, prep.almacen);
     await api("confirmar_version", { cancion_id: c.id, ruta: prep.ruta, almacen: prep.almacen, archivo: archivo.name, mime, bytes: archivo.size, duracion, picos, lufs, pico_db, ...meta });
   }
 
@@ -1113,6 +1114,7 @@
         if (r.tipo === "version") nV++;
       } catch (e) { fallos++; estado(e.message, true); }
     }
+    APP?.progreso(-1);
     if (!fallos) estado(varios ? `${archivos.length} versiones subidas` : "Versión subida");
     await recargarDatos();
   }
@@ -1146,6 +1148,7 @@
         S.datos.versiones.push({ cancion_id: c.id, tipo: r.tipo, creado: new Date().toISOString() }); // cuenta provisional para el siguiente vN
       } catch (e) { fallos++; estado(e.message, true); }
     }
+    APP?.progreso(-1);
     if (!fallos) estado("Audios subidos");
     await recargarDatos();
   }
@@ -1339,6 +1342,51 @@
       dlg.showModal();
       cuerpo.querySelector("input:not([type=checkbox]),select,textarea")?.focus();
     });
+  }
+
+  // ---------- app de Mac (Ferro.app) ----------
+  // La app solo pasa mensajes: audios soltados en el Dock o la barra de menú, avisos y progreso.
+  if (APP) {
+    document.body.classList.add("en-app");
+    APP.alRecibirArchivos(async (lista) => {
+      if (S.modo !== "dueno" || !S.ses) return estado("Entra en tu cuenta para subir audios", true);
+      try {
+        estado("Leyendo audios…");
+        const archivos = [];
+        for (const x of lista) archivos.push(new File([await (await fetch(x.url)).blob()], x.nombre, { type: x.tipo }));
+        if (!S.datos) {
+          const ps = S.arbol.proyectos;
+          if (!ps.length) return estado("Crea antes un proyecto", true);
+          const r = await pedir(`¿A qué proyecto subo ${archivos.length === 1 ? "el audio" : `los ${archivos.length} audios`}?`, [
+            { n: "p", e: "Proyecto", t: "select", v: ps[0].id, op: ps.map((p) => [p.id, [p.nombre, SERVICIOS[p.servicio], p.cliente].filter(Boolean).join(" · ")]) }]);
+          if (!r) return estado("");
+          history.replaceState(null, "", `#/p/${r.p}`);
+          await ruta();
+        }
+        if (S.vista) subirVersiones(cancion(S.vista), archivos); else crearDesdeArchivos(archivos);
+      } catch (e) { estado(e.message, true); }
+    });
+    APP.alAbrir((d) => { S.irA = d.irA || null; if (location.hash === d.hash) ruta(); else location.hash = d.hash; });
+    APP.listo();
+    // Avisos de comentarios nuevos de clientes (cada minuto) y número en el Dock
+    const vistos = new Set(JSON.parse(localStorage.getItem("ent.vistos") || "[]"));
+    let primera = !localStorage.getItem("ent.vistos");
+    const revisar = async () => {
+      if (S.modo !== "dueno" || !S.ses) return;
+      try {
+        const r = await api("inicio");
+        APP.pendientes(r.pendientes.length);
+        for (const x of r.pendientes.slice().reverse()) {
+          if (vistos.has(x.id)) continue;
+          vistos.add(x.id);
+          if (!primera) APP.avisar({ titulo: `${x.autor} · ${x.proyecto} / ${x.cancion}`, texto: `${fmtT(x.t, false)} · ${x.texto}`, hash: `#/p/${x.proyecto_id}/t/${x.cancion_id}`, irA: { version_id: x.version_id, t: x.t, id: x.id } });
+        }
+        primera = false;
+        localStorage.setItem("ent.vistos", JSON.stringify([...vistos].slice(-500)));
+      } catch { /* se reintenta */ }
+    };
+    setTimeout(revisar, 4000);
+    setInterval(revisar, 60000);
   }
 
   window.addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(() => { if (S.vista) dibujarTrack(); else if (S.datos) pintarLista(); }, 120); });

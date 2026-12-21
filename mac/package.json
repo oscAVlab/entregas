@@ -1,0 +1,13 @@
+{
+  "name": "ferro",
+  "productName": "Ferro",
+  "version": "0.1.0",
+  "description": "osc[AV]lab Ferro para Mac: entregas a clientes desde la barra de menú",
+  "main": "main.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "electron": "38.8.4",
+    "@electron/packager": "20.3.1"
+  }
+}

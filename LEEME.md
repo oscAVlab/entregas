@@ -60,3 +60,16 @@ Si la función tiene los secretos de R2, los audios nuevos van a R2 (hasta ~5 GB
 
 - `.als` de Live con locators reales a partir de una plantilla guardada desde tu Live 12.
 - Subir el WAV original aparte del archivo de escucha.
+
+## App de Mac (mac/)
+
+Ventana propia de Ferro + icono en la barra de menú (Electron 38.8.4 fijo, sin otras dependencias):
+soltar audios en el Dock o en la barra de menú, avisos de comentarios nuevos de clientes con número en el Dock,
+y las subidas siguen con la ventana cerrada (el Mac no suspende la app mientras sube). La sesión es la de la web: no guarda claves.
+
+Instalar (primera vez):
+
+    brew install node
+    mkdir -p "$HOME/_LAB/Devices/Ferro" && git clone https://github.com/oscAVlab/entregas.git "$HOME/_LAB/Devices/Ferro" && zsh "$HOME/_LAB/Devices/Ferro/mac/Compilar.command"
+
+Actualizar: `zsh "$HOME/_LAB/Devices/Ferro/mac/Actualizar.command"`
