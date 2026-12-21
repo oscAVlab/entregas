@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas v0.6 — panel de entregas y escucha con clientes.
+// osc[AV]lab Ferro v0.6.1 (nombre interno: entregas) — panel de entregas y escucha con clientes.
 // Todo el texto que viene del servidor se pinta con textContent (nunca innerHTML) para evitar XSS.
 (function () {
   "use strict";
@@ -339,12 +339,12 @@
     $("#sin-proyecto").hidden = true;
     $("#vista-lista").hidden = !d || !!S.vista;
     $("#vista-track").hidden = !d || !S.vista;
-    if (!d) { $("#ruta").textContent = ""; document.title = "Entregas · osc[AV]lab"; actualizarTransporte(); return; }
+    if (!d) { $("#ruta").textContent = ""; document.title = "Ferro · osc[AV]lab"; actualizarTransporte(); return; }
     pintarBienvenida();
     const p = d.proyecto;
     document.body.dataset.servicio = p.servicio || "mix";
     $("#ruta").textContent = [d.carpeta?.nombre, p.nombre, S.vista ? cancion(S.vista).nombre : null].filter(Boolean).join(" / ");
-    document.title = `${S.vista ? cancion(S.vista).nombre + " · " : ""}${p.nombre} · Entregas`;
+    document.title = `${S.vista ? cancion(S.vista).nombre + " · " : ""}${p.nombre} · Ferro`;
     if (S.vista) {
       if (S.activa !== S.vista) activar(S.vista);
       pintarTrack();
@@ -359,7 +359,7 @@
     const e = S.enlace || {};
     const disponible = e.caduca ? "Disponible hasta el " + new Date(e.caduca).toLocaleDateString("es-ES", { day: "numeric", month: "long" }) + "." : "";
     return [
-      h("div", { class: "bv-marca" }, h("img", { src: "img/marca.png", alt: "" }), h("span", null, "Escucha privada · osc[AV]lab")),
+      h("div", { class: "bv-marca" }, h("img", { src: "img/marca.png", alt: "" }), h("span", null, "osc[AV]lab Ferro · escucha privada")),
       h("h1", null, e.nombre ? `Hola, ${e.nombre}` : "Hola"),
       h("p", { class: "bv-titulo" }, titulo),
       detalle ? h("p", { class: "bv-detalle" }, detalle) : null,
@@ -389,7 +389,7 @@
     ["#sin-proyecto", "#vista-lista", "#vista-track", "#vista-inicio"].forEach((x) => ($(x).hidden = true));
     $("#vista-carpeta").hidden = false;
     $("#ruta").textContent = k.carpeta?.nombre || "";
-    document.title = `${k.carpeta?.nombre || "Carpeta"} · Entregas`;
+    document.title = `${k.carpeta?.nombre || "Carpeta"} · Ferro`;
     $("#bv-carpeta").replaceChildren(...bienvenida(k.carpeta?.nombre || "", `${k.proyectos.length} ${k.proyectos.length === 1 ? "proyecto" : "proyectos"}`).filter(Boolean));
     const cont = $("#proyectos-carpeta");
     cont.replaceChildren();

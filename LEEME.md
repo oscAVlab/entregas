@@ -1,4 +1,4 @@
-# osc[AV]lab Entregas · v0.1
+# osc[AV]lab Ferro (nombre interno: entregas)
 
 Web privada para entregar y revisar versiones de producción, mezcla y máster con clientes (estilo Samply).
 
