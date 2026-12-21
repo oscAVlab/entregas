@@ -783,19 +783,19 @@
       const { picos, duracion, lufs, pico_db } = await analizar(archivo);
       estado("Preparando subida…");
       const prep = await api("preparar_subida", { cancion_id: c.id, archivo: archivo.name, mime, bytes: archivo.size });
-      await subirPut(prep.url, archivo, mime, (p) => estado(`Subiendo ${archivo.name} · ${Math.round(p * 100)} %`));
+      await subirPut(prep.url, archivo, mime, (p) => estado(`Subiendo ${archivo.name} · ${Math.round(p * 100)} %`), prep.almacen);
       await api("confirmar_version", { cancion_id: c.id, ruta: prep.ruta, almacen: prep.almacen, archivo: archivo.name, mime, bytes: archivo.size, duracion, picos, lufs, pico_db, ...r });
       estado("Versión subida");
       await abrirProyecto(S.proyectoId);
     } catch (e) { estado(e.message, true); }
   }
 
-  function subirPut(url, archivo, mime, progreso) {
+  function subirPut(url, archivo, mime, progreso, almacen) {
     return new Promise((ok, mal) => {
       const x = new XMLHttpRequest();
       x.open("PUT", url);
       x.setRequestHeader("content-type", mime);
-      x.setRequestHeader("x-upsert", "false");
+      if (almacen !== "r2") x.setRequestHeader("x-upsert", "false"); // solo Supabase; R2 rechazaría la cabecera en CORS
       x.upload.onprogress = (e) => e.lengthComputable && progreso(e.loaded / e.total);
       x.onload = () => (x.status >= 200 && x.status < 300 ? ok() : mal(new Error(`La subida falló (${x.status})`)));
       x.onerror = () => mal(new Error("La subida falló (red)"));
