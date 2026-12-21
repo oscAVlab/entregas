@@ -708,13 +708,55 @@
     const dur = v.duracion || audioDe(v).duration || 0;
     if (!dur) return;
     for (const c of S.datos.comentarios.filter((x) => x.version_id === v.id)) {
-      cont.append(h("button", {
-        class: "marca-com" + (c.es_dueno ? " dueno" : "") + (c.resuelto ? " resuelto" : "") + (c.privado ? " privado" : ""),
+      const puede = S.modo === "dueno" || c.mio;
+      const b = h("button", {
+        class: "marca-com" + (c.es_dueno ? " dueno" : "") + (c.resuelto ? " resuelto" : "") + (c.privado ? " privado" : "") + (puede ? " movible" : ""),
         style: `left:${Math.min(100, (c.t / dur) * 100)}%`,
-        title: `${fmtT(c.t, false)} · ${c.autor}: ${c.texto}`,
-        onclick: () => { saltar(c.t); resaltar(c.id); },
-      }, iniciales(c.autor)));
+        title: `${fmtT(c.t, false)} · ${c.autor}: ${c.texto}` + (puede ? "\n(arrástralo para ajustar el punto)" : ""),
+        onclick: () => { if (b._arrastrado) { b._arrastrado = false; return; } saltar(c.t); resaltar(c.id); },
+      }, iniciales(c.autor));
+      if (puede) arrastrarMarca(b, c, dur, cont);
+      cont.append(b);
     }
+  }
+
+  // Arrastrar un marcador (propio, o cualquiera si eres el estudio) para ajustar su punto. Al soltar se guarda.
+  function arrastrarMarca(b, c, dur, cont) {
+    let x0 = 0, activo = false, t = c.t;
+    b.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      x0 = ev.clientX; activo = false;
+      b.setPointerCapture(ev.pointerId);
+    });
+    b.addEventListener("pointermove", (ev) => {
+      if (!b.hasPointerCapture(ev.pointerId)) return;
+      if (!activo && Math.abs(ev.clientX - x0) < 4) return; // umbral: un clic normal no mueve
+      activo = true;
+      const r = cont.getBoundingClientRect();
+      t = Math.round(Math.max(0, Math.min(dur, ((ev.clientX - r.left) / r.width) * dur)) * 10) / 10;
+      b.style.left = `${(t / dur) * 100}%`;
+      b.dataset.t = fmtT(t);
+      b.classList.add("arrastrando");
+    });
+    const soltar = async (ev) => {
+      if (!b.hasPointerCapture(ev.pointerId)) return;
+      b.releasePointerCapture(ev.pointerId);
+      b.classList.remove("arrastrando");
+      if (!activo) return;
+      b._arrastrado = true; activo = false;
+      if (Math.abs(t - c.t) < 0.05) return;
+      const antes = c.t;
+      c.t = t; // se ve al momento; si falla se deshace
+      pintarComentarios(); resaltar(c.id);
+      try {
+        const { comentario } = await api(S.modo === "cliente" ? "editar_comentario_cliente" : "editar_comentario", { id: c.id, t });
+        Object.assign(c, comentario);
+        estado(`Marcador movido a ${fmtT(t)}`);
+      } catch (e) { c.t = antes; estado(e.message, true); }
+      pintarComentarios(); pintarMarcas();
+    };
+    b.addEventListener("pointerup", soltar);
+    b.addEventListener("pointercancel", soltar);
   }
 
   // ---------- reproductor ----------

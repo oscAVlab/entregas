@@ -412,3 +412,11 @@ img.portada { border: 1px solid #000; box-shadow: 0 1px 0 rgba(255,255,255,.04);
 dialog:has(.dlg-datos) { width: min(860px, 94vw); max-width: none; }
 .dlg-datos { min-width: 0; }
 .dlg-datos .esc:not(:has(.avatar)) { grid-template-columns: minmax(0, 1fr) auto auto; }
+
+/* v0.9.1: marcadores arrastrables */
+.marca-com.movible { cursor: grab; touch-action: none; }
+.marca-com.arrastrando { cursor: grabbing; transform: scale(1.2); z-index: 3; box-shadow: 0 0 0 2px var(--turq); }
+.marca-com.arrastrando::before { top: -150px; height: 148px; background: var(--turq); }
+.marca-com.arrastrando::after { content: attr(data-t); position: absolute; top: 26px; left: 50%; transform: translateX(-50%);
+  font: 11px var(--mono); color: var(--turq-soft); background: var(--ink); border: 1px solid var(--linea-2); padding: 1px 5px; border-radius: 2px; white-space: nowrap; }
+@media (max-width: 980px) { .marca-com.arrastrando::before { top: -110px; height: 108px; } }
