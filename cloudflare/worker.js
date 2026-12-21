@@ -1,4 +1,4 @@
-// osc[AV]lab Ferro · Worker de Cloudflare "ferro" v0.2 (portadas)
+// osc[AV]lab Ferro · Worker de Cloudflare "ferro" v0.3 (portadas + país/ciudad)
 // Sirve los enlaces de cliente con su propia vista previa (título = canción, proyecto o carpeta)
 // y redirige al instante a la web de Ferro. WhatsApp y compañía no ejecutan JavaScript ni leen
 // lo que va detrás de «#», por eso hace falta esta página intermedia.
@@ -6,6 +6,7 @@
 
 const WEB = "https://oscavlab.github.io/entregas/";
 const VISTA = "https://ywhbfohkfxsrqrgirtlp.supabase.co/functions/v1/ferro-vista";
+const ORIGENES = ["https://oscavlab.github.io", "http://localhost:8080"];
 const IMAGEN = "https://oscavlab.github.io/entregas/img/og.png";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -13,6 +14,13 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 export default {
   async fetch(req) {
     const url = new URL(req.url);
+    // País y ciudad aproximados de quien escucha (los pone Cloudflare). Solo eso: ni IP ni nada más.
+    if (url.pathname === "/geo") {
+      const origen = req.headers.get("origin") || "";
+      const h = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" };
+      if (ORIGENES.includes(origen)) { h["access-control-allow-origin"] = origen; h["vary"] = "Origin"; }
+      return new Response(JSON.stringify({ pais: req.cf?.country || null, ciudad: req.cf?.city || null }), { headers: h });
+    }
     // Portada del enlace (la pide WhatsApp al leer og:image)
     const mi = url.pathname.match(/^\/c\/([A-Za-z0-9_-]{30,60})\/portada\.jpg$/);
     if (mi) {

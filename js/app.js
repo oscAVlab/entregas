@@ -151,6 +151,7 @@
     $("#login-error").textContent = "";
     try {
       guardarSesion(await llamar("login", { email: f.get("email"), clave: f.get("clave") }));
+      localStorage.setItem("ent.dueno", "1"); // este navegador es del estudio: sus escuchas de enlaces no cuentan
       ev.target.reset();
       ruta();
     } catch (e) { $("#login-error").textContent = e.message; }
@@ -347,7 +348,7 @@
     document.body.classList.remove("es-dueno");
     $("#btn-salir").hidden = true;
     try {
-      const r = await api("compartido");
+      const r = await api("compartido", { origen: await origenCliente(), dueno: esDelEstudio || undefined });
       if (S.claveCliente) sessionStorage.setItem("ent.clave." + token, S.claveCliente);
       mostrarVista("vista-panel");
       S.enlace = r.enlace;
@@ -441,6 +442,7 @@
         h("li", null, h("b", null, "Escucha. "), "Pulsa una canción y cambia entre versiones mientras suena: sigue en el mismo punto."),
         e.permite_comentar ? h("li", null, h("b", null, "Comenta. "), "Escribe lo que oyes y pulsa Enter: queda marcado en ese segundo. Luego puedes editarlo.") : null,
         e.permite_descarga ? h("li", null, h("b", null, "Descarga. "), "Cada versión tiene su botón de descarga.") : null),
+      h("p", { class: "bv-aviso" }, "Para el estudio se registra qué versiones se escuchan, desde qué país y ciudad aproximada y con qué tipo de dispositivo. No se guarda tu IP."),
       disponible ? h("p", { class: "bv-detalle" }, disponible) : null,
       portada ? h("img", { class: "portada bv-portada", src: portada, alt: "" }) : null,
     ];
@@ -485,8 +487,8 @@
     const caja = $("#vista-inicio");
     $("#sin-proyecto").hidden = true;
     caja.hidden = false;
-    let r;
-    try { r = await api("inicio"); } catch (e) { estado(e.message, true); return; }
+    let r, re = { escuchas: [] };
+    try { [r, re] = await Promise.all([api("inicio"), api("estadisticas", { limite: 15 }).catch(() => re)]); } catch (e) { estado(e.message, true); return; }
     if (S.datos) return; // ya abrió un proyecto mientras cargaba
     const gb = (b) => (b / 1024 ** 3).toFixed(b > 1024 ** 3 ? 2 : 3);
     const usado = r.espacio.r2, pct = Math.min(100, (usado / r.espacio.gratisR2) * 100);
@@ -512,6 +514,7 @@
       h("b", null, e.nombre || "Sin nombre"),
       h("span", null, `${ALCANCE[e.alcance]} · ${e.destino || "—"}`),
       h("span", { class: "cuando" }, e.visitas ? `${e.visitas} vis. · ${fmtFecha(e.ultimo_acceso)}` : "sin abrir"),
+      h("button", { class: "tecla mini fantasma", title: "Visitas y escuchas de este enlace", onclick: () => datosEnlace(e) }, "datos"),
       h("button", { class: "tecla mini fantasma", onclick: async () => { await navigator.clipboard.writeText(urlEnlace(e)); estado("Enlace copiado"); } }, "copiar"))))
       : h("p", { class: "vacio-mini" }, "No hay enlaces activos. Comparte una carpeta, un proyecto o una canción.");
 
@@ -521,7 +524,10 @@
         h("span", { class: "hueco" }),
         h("button", { class: "tecla", onclick: () => $("#btn-nuevo-proyecto").click() }, "+ Proyecto")),
       h("div", { class: "inicio-rejilla" },
-        bloque("Por responder", r.pendientes.length, pend),
+        h("div", { class: "inicio-col" },
+          bloque("Por responder", r.pendientes.length, pend),
+          bloque("Últimas escuchas", null, re.escuchas.length ? h("ol", { class: "lista-esc" }, re.escuchas.map((x) => filaEscucha(x, true)))
+            : h("p", { class: "vacio-mini" }, "Cuando un cliente escuche 20 s o más de una versión aparecerá aquí, con su ciudad y dispositivo."))),
         h("div", { class: "inicio-col" },
           bloque("Últimas versiones", null, vers),
           bloque("Enlaces activos", r.enlaces.length, enl),
@@ -594,6 +600,7 @@
     const tp = cajaPortada({ tipo: "cancion", id: c.id, propia: c.portada_url, heredada: p.portada_url || p.carpeta_portada_url, deQuien: p.portada_url ? "del proyecto" : "de la carpeta", clase: "media" });
     $("#tr-portada").replaceChildren(...(tp ? [tp] : []));
     $("#tr-portada").hidden = !tp;
+    if (S.modo === "dueno") cargarEscuchas(c.id);
     pintarVersiones();
     dibujarTrack();
     pintarEscribir();
@@ -629,6 +636,7 @@
         h("span", { class: "ver-dur" }, v.duracion ? fmtT(v.duracion, false) : ""),
         h("span", { class: "ver-fecha" }, fmtFecha(v.creado)),
         h("span", { class: "ver-acc" },
+          esDueno && S.esc?.cancion_id === c.id ? h("span", { class: "ver-esc", title: "Escuchas de clientes (20 s o más)" }, `${S.esc.escuchas.filter((x) => x.version_id === v.id).length} esc.`) : null,
           v.descarga ? h("a", { class: "tecla mini fantasma", href: v.descarga, rel: "noopener", title: "Descargar el archivo original" }, "descargar") : null,
           esDueno ? h("button", { class: "tecla mini fantasma", onclick: () => editarVersion(v) }, "editar") : null));
       ol.append(li);
@@ -722,7 +730,7 @@
       a.crossOrigin = "anonymous"; // necesario para pasar por Web Audio (ganancia de igualado)
       a.src = v.url || "";
       a.addEventListener("loadedmetadata", () => { if (!v.duracion) { v.duracion = a.duration; if (S.vista === v.cancion_id) pintarMarcas(); } });
-      a.addEventListener("ended", () => { if (sonando === v.id) { sonando = null; actualizarTransporte(); } });
+      a.addEventListener("ended", () => { finEscucha(v.id); if (sonando === v.id) { sonando = null; actualizarTransporte(); } });
       a.addEventListener("error", () => { if (a.src && sonando === v.id) { estado("El enlace de audio caducó, recargando…", true); recargarDatos(); } });
       audios.set(v.id, a);
       try {
@@ -734,6 +742,114 @@
       } catch { /* sin Web Audio: suena sin igualar */ }
     }
     return a;
+  }
+
+  // ---------- escuchas del cliente (estadísticas para el estudio) ----------
+  // Una escucha cuenta a los 20 s sonando de una versión; se actualiza cada 15 s y al pausar.
+  // Al llegar al final se cierra (completa) y la siguiente vuelta cuenta como otra escucha.
+  const esDelEstudio = localStorage.getItem("ent.dueno") === "1";
+  let origenP = null;
+  function origenCliente() {
+    if (origenP) return origenP;
+    const ua = navigator.userAgent;
+    const dispositivo = /iPad|Tablet/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "tablet"
+      : /Mobi|Android|iPhone|iPod/i.test(ua) ? "movil" : "ordenador";
+    const nav = navigator.brave ? "Brave" : /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox|FxiOS/.test(ua) ? "Firefox"
+      : /Chrome|CriOS/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "otro";
+    const so = /iPhone|iPad|iPod/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "";
+    const base = { dispositivo, navegador: [nav, so].filter(Boolean).join(" · ") };
+    if (!CFG.enlaces) return (origenP = Promise.resolve(base));
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 1500);
+    origenP = fetch(CFG.enlaces + "/geo", { signal: ctl.signal, credentials: "omit" })
+      .then((r) => r.json()).then((g) => ({ ...base, pais: g.pais || null, ciudad: g.ciudad || null }))
+      .catch(() => base);
+    return origenP;
+  }
+  const escuchas = new Map(); // versionId → { id, segundos, hasta, creada, enviada }
+  let tickPrevio = 0, sonabaPrevio = null;
+  async function enviarEscucha(vid, e, completa = false, alSalir = false) {
+    if (!e.creada) return;
+    e.enviada = performance.now();
+    const cuerpo = JSON.stringify({ accion: "escucha_cliente", token: S.token, clave: S.claveCliente, id: e.id, version_id: vid,
+      segundos: Math.round(e.segundos * 10) / 10, hasta: Math.round(e.hasta * 10) / 10, completa, origen: await origenCliente() });
+    // text/plain: sin preflight, y keepalive deja salir el último envío al cerrar la pestaña
+    fetch(CFG.funcion, { method: "POST", body: cuerpo, headers: { "content-type": "text/plain" }, keepalive: alSalir, credentials: "omit", referrerPolicy: "no-referrer" }).catch(() => {});
+  }
+  function finEscucha(vid) {
+    const e = escuchas.get(vid);
+    if (!e) return;
+    escuchas.delete(vid);
+    // «completa» solo si de verdad sonó casi toda (saltar al final no cuenta)
+    const dur = audios.get(vid)?.duration || 0;
+    if (S.modo === "cliente") enviarEscucha(vid, e, dur > 0 && e.segundos >= dur * 0.8);
+  }
+  setInterval(() => {
+    const ahora = performance.now(), dt = Math.min(2, (ahora - (tickPrevio || ahora)) / 1000);
+    tickPrevio = ahora;
+    if (S.modo !== "cliente" || esDelEstudio || !S.datos) return;
+    const a = sonando && audios.get(sonando);
+    const suena = a && !a.paused ? sonando : null;
+    if (sonabaPrevio && sonabaPrevio !== suena && escuchas.get(sonabaPrevio)?.creada) enviarEscucha(sonabaPrevio, escuchas.get(sonabaPrevio)); // pausa o cambio de versión
+    sonabaPrevio = suena;
+    if (!suena) return;
+    let e = escuchas.get(suena);
+    if (!e) escuchas.set(suena, (e = { id: crypto.randomUUID(), segundos: 0, hasta: 0, creada: false, enviada: 0 }));
+    e.segundos += dt;
+    e.hasta = Math.max(e.hasta, a.currentTime || 0);
+    if (!e.creada && e.segundos >= 20) { e.creada = true; enviarEscucha(suena, e); }
+    else if (e.creada && ahora - e.enviada > 15000) enviarEscucha(suena, e);
+  }, 1000);
+  addEventListener("pagehide", () => { for (const [vid, e] of escuchas) if (e.creada) enviarEscucha(vid, e, false, true); });
+
+  // Lado del estudio: escuchas de una canción (cuenta por versión y lista).
+  const lugar = (x) => [x.ciudad, x.pais].filter(Boolean).join(", ");
+  const DISP = { movil: "móvil", tablet: "tableta", ordenador: "ordenador" };
+  function filaEscucha(x, conCancion) {
+    const dur = x.duracion || 0;
+    const parte = x.completa ? "completa" : dur ? `${fmtT(x.hasta, false)} de ${fmtT(dur, false)}` : fmtT(x.hasta, false);
+    return h("li", { class: "esc" + (x.completa ? " completa" : ""), onclick: conCancion ? () => (location.hash = `#/p/${x.proyecto_id}/t/${x.cancion_id}`) : null },
+      h("span", { class: "avatar chico" }, iniciales(x.quien || "?")),
+      h("b", null, x.quien || "Sin nombre"),
+      h("span", { class: "chip-v" }, x.version),
+      conCancion ? h("span", { class: "esc-donde" }, `${x.proyecto} / ${x.cancion}`) : null,
+      h("span", { class: "esc-parte", title: `Sonó ${fmtT(x.segundos, false)} en total` }, parte),
+      h("span", { class: "esc-lugar" }, [lugar(x), DISP[x.dispositivo]].filter(Boolean).join(" · ") || "—"),
+      h("span", { class: "cuando" }, fmtFecha(x.inicio)));
+  }
+  async function cargarEscuchas(cid) {
+    if (S.esc?.cancion_id !== cid) S.esc = null;
+    try {
+      const r = await api("estadisticas", { cancion_id: cid });
+      if (S.vista !== cid) return;
+      S.esc = { cancion_id: cid, escuchas: r.escuchas };
+      pintarVersiones();
+      pintarEscuchas();
+    } catch { /* las estadísticas no son críticas */ }
+  }
+  function pintarEscuchas() {
+    const caja = $("#tr-escuchas");
+    const lista = S.esc?.escuchas || [];
+    caja.hidden = S.modo !== "dueno";
+    const clientes = new Set(lista.map((x) => x.enlace_id)).size;
+    caja.replaceChildren(
+      h("div", { class: "lista-cab" }, h("span", null, lista.length ? `${lista.length} ${lista.length === 1 ? "escucha" : "escuchas"} · ${clientes} ${clientes === 1 ? "enlace" : "enlaces"} · ${lista.filter((x) => x.completa).length} completas` : "Escuchas")),
+      lista.length ? h("ol", { class: "lista-esc" }, lista.slice(0, 60).map((x) => filaEscucha(x, false)))
+        : h("p", { class: "vacio-mini" }, "Aún nadie ha escuchado esta canción desde un enlace (cuenta a partir de 20 s sonando)."));
+  }
+  // Detalle de un enlace: visitas (desde dónde se abrió) y escuchas.
+  async function datosEnlace(e) {
+    let r;
+    try { r = await api("estadisticas", { enlace_id: e.id }); } catch (err) { return estado(err.message, true); }
+    const vis = r.visitas.length ? h("ol", { class: "lista-esc" }, r.visitas.map((v) => h("li", { class: "esc" },
+      h("span", { class: "esc-lugar" }, lugar(v) || "lugar desconocido"), h("span", { class: "esc-parte" }, [DISP[v.dispositivo], v.navegador].filter(Boolean).join(" · ")), h("span", { class: "cuando" }, fmtFecha(v.creado)))))
+      : h("p", { class: "vacio-mini" }, "Sin visitas registradas todavía.");
+    const esc = r.escuchas.length ? h("ol", { class: "lista-esc" }, r.escuchas.map((x) => filaEscucha(x, true))) : h("p", { class: "vacio-mini" }, "Sin escuchas todavía.");
+    $("#dlg-cancelar").hidden = true;
+    await pedir(`Enlace «${e.nombre || "sin nombre"}»`, [], `${ALCANCE[e.alcance]} · ${e.destino || ""} · ${e.visitas || 0} visitas`, {
+      ok: "Cerrar", antes: h("div", { class: "dlg-datos" }, h("h4", null, `Visitas (${r.visitas.length})`), vis, h("h4", null, `Escuchas (${r.escuchas.length})`), esc),
+    });
+    $("#dlg-cancelar").hidden = false;
   }
 
   // ---------- igualar nivel ----------

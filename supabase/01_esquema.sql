@@ -178,3 +178,40 @@ alter table public.ent_canciones add column if not exists portada text;
 -- El bucket sigue privado; solo se añade JPEG (la web convierte cualquier imagen a JPEG cuadrado).
 update storage.buckets set allowed_mime_types = array_append(allowed_mime_types, 'image/jpeg')
  where id = 'entregas' and not ('image/jpeg' = any(allowed_mime_types));
+
+-- ---------- v0.9: estadísticas de escucha (solo enlaces de cliente) ----------
+-- Se guarda país, ciudad aproximada y tipo de dispositivo. Nunca la IP.
+create table if not exists public.ent_escuchas (
+  id          uuid primary key,                 -- lo genera el navegador (una escucha = una fila que se va actualizando)
+  enlace_id   uuid not null references public.ent_enlaces(id) on delete cascade,
+  version_id  uuid not null references public.ent_versiones(id) on delete cascade,
+  inicio      timestamptz not null default now(),
+  actualizado timestamptz not null default now(),
+  segundos    real not null default 0,          -- tiempo realmente sonando
+  hasta       real not null default 0,          -- punto más lejano al que llegó
+  completa    boolean not null default false,
+  pais text, ciudad text, dispositivo text, navegador text
+);
+create index if not exists ent_esc_vers   on public.ent_escuchas(version_id);
+create index if not exists ent_esc_enl    on public.ent_escuchas(enlace_id);
+create index if not exists ent_esc_inicio on public.ent_escuchas(inicio desc);
+
+create table if not exists public.ent_visitas (
+  id         bigint generated always as identity primary key,
+  enlace_id  uuid not null references public.ent_enlaces(id) on delete cascade,
+  creado     timestamptz not null default now(),
+  pais text, ciudad text, dispositivo text, navegador text
+);
+create index if not exists ent_vis_enl on public.ent_visitas(enlace_id, creado desc);
+
+alter table public.ent_escuchas enable row level security;
+alter table public.ent_visitas  enable row level security;
+revoke all on public.ent_escuchas, public.ent_visitas from anon, authenticated;
+
+-- Consulta el contador sin sumar (para contar solo contraseñas fallidas).
+create or replace function public.ent_limite_ver(p_clave text, p_max int, p_segundos int)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select n < p_max or ventana < now() - make_interval(secs => p_segundos)
+                   from ent_limites where clave = p_clave), true);
+$$;
+revoke all on function public.ent_limite_ver(text, int, int) from public, anon, authenticated;

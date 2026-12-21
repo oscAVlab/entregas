@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas · Edge Function "entregas" v0.7 (portadas)
+// osc[AV]lab Entregas · Edge Function "entregas" v0.8 (portadas + escuchas)
 // Única puerta entre la web (GitHub Pages) y Supabase.
 // - La web NO lleva ninguna clave: habla solo con esta función.
 // - La service role vive aquí (variable de entorno del servidor, nunca en el repo).
@@ -212,12 +212,29 @@ async function enlaceValido(token: unknown, clave: unknown, ip: string) {
   if (e.caduca && new Date(e.caduca) < new Date()) throw new Fallo(410, "Este enlace ha caducado");
   if (e.clave_hash) {
     if (!clave) throw new Fallo(401, "Este enlace tiene contraseña", { necesitaClave: true });
-    await limite(`clave:${ip}:${e.id}`, 8, 600);
+    // Solo cuentan los fallos: el cliente con la clave buena puede seguir escuchando y comentando.
+    const k = `clave:${ip}:${e.id}`;
+    const { data: libre } = await db.rpc("ent_limite_ver", { p_clave: k, p_max: 8, p_segundos: 600 });
+    if (libre === false) throw new Fallo(429, "Demasiados intentos. Espera unos minutos.");
     if (!(await verificaClave(String(clave), e.clave_hash))) {
+      await db.rpc("ent_limite", { p_clave: k, p_max: 8, p_segundos: 600 });
       throw new Fallo(401, "Contraseña incorrecta", { necesitaClave: true });
     }
   }
   return e;
+}
+
+// ---------- desde dónde escucha el cliente (país, ciudad aproximada, dispositivo; nunca la IP) ----------
+const DISPOSITIVOS = new Set(["movil", "tablet", "ordenador"]);
+function origenCliente(b: Record<string, any>) {
+  const o = (b.origen && typeof b.origen === "object") ? b.origen : {};
+  const pais = String(o.pais ?? "").toUpperCase();
+  return {
+    pais: /^[A-Z]{2}$/.test(pais) ? pais : null,
+    ciudad: texto(o.ciudad, 80),
+    dispositivo: DISPOSITIVOS.has(String(o.dispositivo)) ? String(o.dispositivo) : null,
+    navegador: texto(o.navegador, 30),
+  };
 }
 
 // ---------- lectura de un proyecto ----------
@@ -398,7 +415,10 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
     await limite(`ver:${ip}`, 60, 60);
     const e = await enlaceValido(b.token, b.clave, ip);
     const enlace = { nombre: e.nombre, permite_comentar: e.permite_comentar, permite_descarga: e.permite_descarga, caduca: e.caduca, alcance: alcance(e) };
-    if (!b.proyecto) await db.from("ent_enlaces").update({ visitas: (e.visitas ?? 0) + 1, ultimo_acceso: new Date().toISOString() }).eq("id", e.id);
+    if (!b.proyecto) {
+      await db.from("ent_enlaces").update({ visitas: (e.visitas ?? 0) + 1, ultimo_acceso: new Date().toISOString() }).eq("id", e.id);
+      if (!b.dueno) await db.from("ent_visitas").insert({ enlace_id: e.id, ...origenCliente(b) });
+    }
     let carpeta = null;
     if (e.carpeta_id) {
       carpeta = q(await db.from("ent_carpetas").select("nombre,portada").eq("id", e.carpeta_id).maybeSingle());
@@ -446,6 +466,27 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
     await limite(`com:${ip}`, 15, 60);
     const e = await enlaceValido(b.token, b.clave, ip);
     q(await db.from("ent_comentarios").delete().eq("id", id(b.id)).eq("enlace_id", e.id));
+    return { ok: true };
+  },
+  // Una escucha: el navegador la crea a los 20 s sonando y la va actualizando (segundos, hasta dónde, completa).
+  async escucha_cliente({ b, ip }) {
+    await limite(`esc:${ip}`, 120, 60);
+    const e = await enlaceValido(b.token, b.clave, ip);
+    const eid = id(b.id), vid = id(b.version_id);
+    const datos = {
+      segundos: numero(b.segundos, 0, 86400) ?? 0, hasta: numero(b.hasta, 0, 86400) ?? 0,
+      completa: !!b.completa, actualizado: new Date().toISOString(),
+    };
+    const ya = q(await db.from("ent_escuchas").select("enlace_id,version_id,segundos").eq("id", eid).maybeSingle());
+    if (ya) {
+      if (ya.enlace_id !== e.id || ya.version_id !== vid) throw new Fallo(404, "Escucha no encontrada");
+      datos.segundos = Math.max(datos.segundos, ya.segundos);
+      q(await db.from("ent_escuchas").update(datos).eq("id", eid));
+    } else {
+      await limite(`esc-nueva:${e.id}`, 600, 86400);
+      if (!(await idsVersionesEnlace(e)).includes(vid)) throw new Fallo(404, "Versión no encontrada");
+      q(await db.from("ent_escuchas").insert({ id: eid, enlace_id: e.id, version_id: vid, ...datos, ...origenCliente(b) }));
+    }
     return { ok: true };
   },
 };
@@ -654,6 +695,33 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
       espacio: { ...bytes, archivos: todasV.length, gratisR2: 10 * 1024 ** 3 },
       almacen: USA_R2 ? "r2" : "sb",
     };
+  },
+  // Estadísticas: escuchas de una canción (por versión) o las últimas de todo; visitas de un enlace.
+  async estadisticas({ b }) {
+    let vers: any[] = [];
+    let cq = db.from("ent_escuchas").select("id,enlace_id,version_id,inicio,actualizado,segundos,hasta,completa,pais,ciudad,dispositivo,navegador").order("inicio", { ascending: false });
+    if (b.cancion_id) {
+      vers = q(await db.from("ent_versiones").select("id,etiqueta,duracion").eq("cancion_id", id(b.cancion_id))) ?? [];
+      if (!vers.length) return { escuchas: [], visitas: [] };
+      cq = cq.in("version_id", vers.map((v) => v.id)).limit(500);
+    } else if (b.enlace_id) cq = cq.eq("enlace_id", id(b.enlace_id)).limit(200);
+    else cq = cq.limit(Math.min(Number(b.limite) || 30, 200));
+    const esc = q(await cq) ?? [];
+    // Nombres para mostrar: enlace (cliente), versión, canción y proyecto.
+    const idsE = [...new Set(esc.map((x: any) => x.enlace_id))], idsV = [...new Set(esc.map((x: any) => x.version_id))];
+    const es = idsE.length ? q(await db.from("ent_enlaces").select("id,nombre").in("id", idsE)) ?? [] : [];
+    const vs = idsV.length ? q(await db.from("ent_versiones").select("id,etiqueta,duracion,cancion_id").in("id", idsV)) ?? [] : [];
+    const idsC = [...new Set(vs.map((v: any) => v.cancion_id))];
+    const cs = idsC.length ? q(await db.from("ent_canciones").select("id,nombre,proyecto_id").in("id", idsC)) ?? [] : [];
+    const idsP = [...new Set(cs.map((c: any) => c.proyecto_id))];
+    const ps = idsP.length ? q(await db.from("ent_proyectos").select("id,nombre").in("id", idsP)) ?? [] : [];
+    const E = new Map(es.map((x: any) => [x.id, x])), V = new Map(vs.map((x: any) => [x.id, x])), C = new Map(cs.map((x: any) => [x.id, x])), P = new Map(ps.map((x: any) => [x.id, x]));
+    const escuchas = esc.map((x: any) => {
+      const v: any = V.get(x.version_id), c: any = v && C.get(v.cancion_id);
+      return { ...x, quien: (E.get(x.enlace_id) as any)?.nombre ?? null, version: v?.etiqueta, duracion: v?.duracion, cancion_id: v?.cancion_id, cancion: c?.nombre, proyecto_id: c?.proyecto_id, proyecto: (P.get(c?.proyecto_id) as any)?.nombre };
+    });
+    const visitas = b.enlace_id ? q(await db.from("ent_visitas").select("creado,pais,ciudad,dispositivo,navegador").eq("enlace_id", id(b.enlace_id)).order("creado", { ascending: false }).limit(100)) ?? [] : [];
+    return { escuchas, visitas };
   },
   async editar_enlace({ b }) {
     const d: Record<string, unknown> = {};

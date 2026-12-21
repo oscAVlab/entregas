@@ -59,6 +59,14 @@ Si la función tiene los secretos de R2, los audios nuevos van a R2 (hasta ~5 GB
 - Al pegar un enlace en WhatsApp sale el nombre y la portada: el Worker de Cloudflare `cloudflare/worker.js`
   sirve `/c/<token>` con las etiquetas og y `/c/<token>/portada.jpg`. Tras cambiar el Worker hay que pegarlo de nuevo en Cloudflare.
 
+## Estadísticas de escucha (v0.9)
+- Solo enlaces de cliente. Una escucha cuenta a los 20 s sonando de una versión; «completa» si sonó al menos el 80 %.
+- Se guarda país y ciudad aproximada (los da Cloudflare en `/geo` del Worker), tipo de dispositivo y navegador. Nunca la IP.
+  El cliente lo ve avisado en su bienvenida.
+- El navegador donde entras como estudio queda marcado y sus escuchas de enlaces no cuentan.
+- Se ven en Inicio («Últimas escuchas» y «datos» de cada enlace) y al pie de cada canción, con el número por versión.
+- Contraseñas de enlace: ahora solo cuentan los intentos fallidos (antes el sondeo de comentarios podía bloquear al cliente).
+
 ## Límites del plan gratis
 
 - 1 GB de almacenamiento y 50 MB por archivo. Un WAV estéreo 24/48 de 5 min pesa ~86 MB: para escucha sube **FLAC** (~50–60 %) o **MP3 320**. Si se queda corto: Supabase Pro (100 GB) o mover los audios a Cloudflare R2.
