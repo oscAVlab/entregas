@@ -4,7 +4,7 @@ window.ENTREGAS = {
   maxMB: 50, // límite por archivo del plan gratis de Supabase
   version: "0.7.1",
   // Dirección del Worker de Cloudflare que da a cada enlace su vista previa (vacío = enlace directo a esta web)
-  enlaces: "",
+  enlaces: "https://ferro.alejandro-mendoza-sd.workers.dev",
 };
 
 // Anti-clickjacking: GitHub Pages no deja poner cabeceras, así que la página se niega a vivir dentro de un iframe.
