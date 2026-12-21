@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas · Edge Function "entregas" v0.5
+// osc[AV]lab Entregas · Edge Function "entregas" v0.6
 // Única puerta entre la web (GitHub Pages) y Supabase.
 // - La web NO lleva ninguna clave: habla solo con esta función.
 // - La service role vive aquí (variable de entorno del servidor, nunca en el repo).
@@ -197,10 +197,12 @@ async function enlaceValido(token: unknown, clave: unknown, ip: string) {
 }
 
 // ---------- lectura de un proyecto ----------
-async function cargarProyecto(proyectoId: string, enlaceId: string | null, permiteDescarga: boolean) {
-  const proyecto = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,bpm,notas,carpeta_id,creado").eq("id", proyectoId).maybeSingle());
+async function cargarProyecto(proyectoId: string, enlaceId: string | null, permiteDescarga: boolean, cancionId: string | null = null) {
+  const proyecto = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,notas,carpeta_id,creado").eq("id", proyectoId).maybeSingle());
   if (!proyecto) throw new Fallo(404, "Proyecto no encontrado");
-  const canciones = q(await db.from("ent_canciones").select("id,nombre,bpm,orden,creado").eq("proyecto_id", proyectoId).order("orden").order("creado")) ?? [];
+  let cq = db.from("ent_canciones").select("id,nombre,orden,creado").eq("proyecto_id", proyectoId);
+  if (cancionId) cq = cq.eq("id", cancionId);
+  const canciones = q(await cq.order("orden").order("creado")) ?? [];
   const idsC = canciones.map((c: { id: string }) => c.id);
   const versiones = idsC.length
     ? q(await db.from("ent_versiones").select("id,cancion_id,tipo,etiqueta,ruta,almacen,archivo,mime,bytes,duracion,picos,lufs,pico_db,notas,creado").in("cancion_id", idsC).order("creado")) ?? []
@@ -236,6 +238,43 @@ async function idsVersionesDeProyecto(proyectoId: string): Promise<string[]> {
   return v.map((x: { id: string }) => x.id);
 }
 
+// ---------- alcance de un enlace: carpeta, proyecto o canción ----------
+type Enlace = { id: string; carpeta_id: string | null; proyecto_id: string | null; cancion_id: string | null; [k: string]: any };
+const alcance = (e: Enlace) => (e.carpeta_id ? "carpeta" : e.cancion_id ? "cancion" : "proyecto");
+async function proyectosDeEnlace(e: Enlace): Promise<string[]> {
+  if (!e.carpeta_id) return [e.proyecto_id!];
+  return (q(await db.from("ent_proyectos").select("id").eq("carpeta_id", e.carpeta_id)) ?? []).map((x: { id: string }) => x.id);
+}
+// Proyecto pedido por el cliente dentro de su enlace (en carpetas elige; si no, es el del enlace).
+async function proyectoDeEnlace(e: Enlace, pedido: unknown): Promise<string> {
+  if (!e.carpeta_id) return e.proyecto_id!;
+  const pid = id(pedido);
+  if (!(await proyectosDeEnlace(e)).includes(pid)) throw new Fallo(404, "Proyecto no encontrado");
+  return pid;
+}
+async function idsVersionesEnlace(e: Enlace, soloProyecto: string | null = null): Promise<string[]> {
+  const pids = soloProyecto ? [soloProyecto] : await proyectosDeEnlace(e);
+  if (!pids.length) return [];
+  let cq = db.from("ent_canciones").select("id").in("proyecto_id", pids);
+  if (e.cancion_id) cq = cq.eq("id", e.cancion_id);
+  const c = q(await cq) ?? [];
+  if (!c.length) return [];
+  const v = q(await db.from("ent_versiones").select("id").in("cancion_id", c.map((x: { id: string }) => x.id))) ?? [];
+  return v.map((x: { id: string }) => x.id);
+}
+async function resumenProyectos(pids: string[]) {
+  if (!pids.length) return [];
+  const ps = q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio,creado").in("id", pids).order("creado", { ascending: false })) ?? [];
+  const cs = q(await db.from("ent_canciones").select("id,proyecto_id").in("proyecto_id", pids)) ?? [];
+  const vs = cs.length ? q(await db.from("ent_versiones").select("cancion_id,creado").in("cancion_id", cs.map((c: { id: string }) => c.id))) ?? [] : [];
+  const deC = new Map(cs.map((c: { id: string; proyecto_id: string }) => [c.id, c.proyecto_id]));
+  return ps.map((p: Record<string, any>) => {
+    const misV = vs.filter((v: { cancion_id: string }) => deC.get(v.cancion_id) === p.id);
+    return { ...p, canciones: cs.filter((c: { proyecto_id: string }) => c.proyecto_id === p.id).length, versiones: misV.length,
+      ultima: misV.reduce((m: string | null, v: { creado: string }) => (!m || v.creado > m ? v.creado : m), null) };
+  });
+}
+
 async function rutasDe(columna: "cancion_id" | "id", valores: string[]) {
   if (!valores.length) return [];
   return (q(await db.from("ent_versiones").select("ruta,almacen").in(columna, valores)) ?? []) as { ruta: string; almacen: string }[];
@@ -256,7 +295,6 @@ const TABLAS: Record<string, { tabla: string; limpiar: (d: Record<string, unknow
       nombre: crear || "nombre" in d ? texto(d.nombre, 120, true) : undefined,
       cliente: "cliente" in d ? texto(d.cliente, 120) : undefined,
       servicio: "servicio" in d ? (SERVICIOS.has(String(d.servicio)) ? String(d.servicio) : (() => { throw new Fallo(400, "Servicio no válido"); })()) : undefined,
-      bpm: "bpm" in d ? numero(d.bpm, 20, 400) ?? 120 : undefined,
       notas: "notas" in d ? texto(d.notas, 4000) : undefined,
       carpeta_id: "carpeta_id" in d ? (d.carpeta_id ? id(d.carpeta_id) : null) : undefined,
     }),
@@ -265,7 +303,6 @@ const TABLAS: Record<string, { tabla: string; limpiar: (d: Record<string, unknow
     tabla: "ent_canciones",
     limpiar: (d, crear) => quitarIndef({
       nombre: crear || "nombre" in d ? texto(d.nombre, 120, true) : undefined,
-      bpm: "bpm" in d ? numero(d.bpm, 20, 400) : undefined,
       orden: "orden" in d ? numero(d.orden, -1e6, 1e6) ?? 0 : undefined,
       proyecto_id: crear ? id(d.proyecto_id) : undefined,
     }),
@@ -328,17 +365,26 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
   async compartido({ b, ip }) {
     await limite(`ver:${ip}`, 60, 60);
     const e = await enlaceValido(b.token, b.clave, ip);
-    const datos = await cargarProyecto(e.proyecto_id, e.id, e.permite_descarga);
+    const enlace = { nombre: e.nombre, permite_comentar: e.permite_comentar, permite_descarga: e.permite_descarga, caduca: e.caduca, alcance: alcance(e) };
+    if (!b.proyecto) await db.from("ent_enlaces").update({ visitas: (e.visitas ?? 0) + 1, ultimo_acceso: new Date().toISOString() }).eq("id", e.id);
+    let carpeta = null;
+    if (e.carpeta_id) {
+      carpeta = q(await db.from("ent_carpetas").select("nombre").eq("id", e.carpeta_id).maybeSingle());
+      if (!b.proyecto) return { carpeta, proyectos: await resumenProyectos(await proyectosDeEnlace(e)), enlace };
+    }
+    const pid = await proyectoDeEnlace(e, b.proyecto);
+    const datos = await cargarProyecto(pid, e.id, e.permite_descarga, e.cancion_id);
     return {
       ...datos,
-      proyecto: { nombre: datos.proyecto.nombre, cliente: datos.proyecto.cliente, servicio: datos.proyecto.servicio, notas: datos.proyecto.notas },
-      enlace: { nombre: e.nombre, permite_comentar: e.permite_comentar, permite_descarga: e.permite_descarga, caduca: e.caduca },
+      proyecto: { id: pid, nombre: datos.proyecto.nombre, cliente: datos.proyecto.cliente, servicio: datos.proyecto.servicio, notas: datos.proyecto.notas },
+      carpeta, enlace,
     };
   },
   async comentarios_cliente({ b, ip }) {
     await limite(`poll:${ip}`, 40, 60);
     const e = await enlaceValido(b.token, b.clave, ip);
-    return { comentarios: await cargarComentarios(await idsVersionesDeProyecto(e.proyecto_id), e.id) };
+    const pid = b.proyecto ? await proyectoDeEnlace(e, b.proyecto) : null;
+    return { comentarios: await cargarComentarios(await idsVersionesEnlace(e, pid), e.id) };
   },
   async comentar_cliente({ b, ip }) {
     await limite(`com:${ip}`, 15, 60);
@@ -346,7 +392,7 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
     if (!e.permite_comentar) throw new Fallo(403, "Este enlace no permite comentarios");
     await limite(`com-enlace:${e.id}`, 400, 86400);
     const vid = id(b.version_id);
-    if (!(await idsVersionesDeProyecto(e.proyecto_id)).includes(vid)) throw new Fallo(404, "Versión no encontrada");
+    if (!(await idsVersionesEnlace(e)).includes(vid)) throw new Fallo(404, "Versión no encontrada");
     const fila = q(await db.from("ent_comentarios").insert({
       version_id: vid, t: numero(b.t, 0, 86400) ?? 0, texto: texto(b.texto, 2000, true),
       autor: texto(e.nombre, 60) ?? texto(b.autor, 60) ?? "Cliente", es_dueno: false, enlace_id: e.id,
@@ -369,6 +415,12 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
     return { ok: true };
   },
 };
+
+const CAMPOS_ENL = "id,nombre,token,caduca,permite_comentar,permite_descarga,activo,creado,clave_hash,carpeta_id,proyecto_id,cancion_id,visitas,ultimo_acceso";
+function limpiarEnlace(e: Record<string, any>) {
+  const { clave_hash, ...resto } = e;
+  return { ...resto, con_clave: !!clave_hash, alcance: alcance(e as Enlace) };
+}
 
 function datosComentario(b: Record<string, any>) {
   const d: Record<string, unknown> = {};
@@ -394,8 +446,7 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
   async proyecto({ b }) {
     const pid = id(b.id);
     const datos = await cargarProyecto(pid, null, true);
-    const enlaces = q(await db.from("ent_enlaces").select("id,nombre,token,caduca,permite_comentar,permite_descarga,activo,creado,clave_hash").eq("proyecto_id", pid).order("creado")) ?? [];
-    for (const e of enlaces) { e.con_clave = !!e.clave_hash; delete e.clave_hash; }
+    const enlaces = (q(await db.from("ent_enlaces").select(CAMPOS_ENL).eq("proyecto_id", pid).order("creado")) ?? []).map(limpiarEnlace);
     return { ...datos, enlaces };
   },
   async comentarios({ b }) {
@@ -478,18 +529,57 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
     return { fila: q(await db.from("ent_comentarios").update({ resuelto: !!b.resuelto }).eq("id", id(b.id)).select("id,resuelto").single()) };
   },
   async crear_enlace({ b }) {
-    const pid = id(b.proyecto_id);
+    // Alcance: carpeta_id, cancion_id (su proyecto se deduce) o proyecto_id.
+    let objetivo: Record<string, string>;
+    if (b.carpeta_id) objetivo = { carpeta_id: id(b.carpeta_id) };
+    else if (b.cancion_id) {
+      const c = q(await db.from("ent_canciones").select("id,proyecto_id").eq("id", id(b.cancion_id)).maybeSingle());
+      if (!c) throw new Fallo(404, "Canción no encontrada");
+      objetivo = { proyecto_id: c.proyecto_id, cancion_id: c.id };
+    } else objetivo = { proyecto_id: id(b.proyecto_id) };
     const dias = numero(b.dias, 0, 3650);
     const clave = b.clave ? String(b.clave) : "";
     if (clave && clave.length < 4) throw new Fallo(400, "La contraseña debe tener al menos 4 caracteres");
     const fila = q(await db.from("ent_enlaces").insert({
-      proyecto_id: pid, nombre: texto(b.nombre, 120),
+      ...objetivo, nombre: texto(b.nombre, 120),
       token: b64u(crypto.getRandomValues(new Uint8Array(32))),
       clave_hash: clave ? await hashClave(clave) : null,
       caduca: dias ? new Date(Date.now() + dias * 86400e3).toISOString() : null,
       permite_comentar: b.permite_comentar !== false, permite_descarga: !!b.permite_descarga,
-    }).select("id,nombre,token,caduca,permite_comentar,permite_descarga,activo,creado").single());
-    return { enlace: { ...fila, con_clave: !!clave } };
+    }).select(CAMPOS_ENL).single());
+    return { enlace: limpiarEnlace(fila) };
+  },
+  async enlaces({ b }) {
+    let cq = db.from("ent_enlaces").select(CAMPOS_ENL);
+    if (b.tipo === "carpeta") cq = cq.eq("carpeta_id", id(b.id));
+    else if (b.tipo === "cancion") cq = cq.eq("cancion_id", id(b.id));
+    else if (b.tipo === "proyecto") cq = cq.eq("proyecto_id", id(b.id)).is("cancion_id", null);
+    else throw new Fallo(400, "Tipo no válido");
+    return { enlaces: (q(await cq.order("creado")) ?? []).map(limpiarEnlace) };
+  },
+  // Portada del dueño: comentarios por responder, últimas versiones, enlaces y espacio usado.
+  async inicio() {
+    const pend = q(await db.from("ent_comentarios").select("id,version_id,t,texto,autor,creado").eq("es_dueno", false).eq("resuelto", false).order("creado", { ascending: false }).limit(40)) ?? [];
+    const ultV = q(await db.from("ent_versiones").select("id,cancion_id,etiqueta,tipo,archivo,creado").order("creado", { ascending: false }).limit(10)) ?? [];
+    const todasV = q(await db.from("ent_versiones").select("id,cancion_id,etiqueta,bytes,almacen")) ?? [];
+    const enl = q(await db.from("ent_enlaces").select(CAMPOS_ENL).eq("activo", true).order("ultimo_acceso", { ascending: false, nullsFirst: false }).limit(12)) ?? [];
+    const idsC = [...new Set([...todasV.map((v: any) => v.cancion_id), ...enl.map((e: any) => e.cancion_id).filter(Boolean)])];
+    const cs = idsC.length ? q(await db.from("ent_canciones").select("id,nombre,proyecto_id").in("id", idsC)) ?? [] : [];
+    const idsP = [...new Set([...cs.map((c: any) => c.proyecto_id), ...enl.map((e: any) => e.proyecto_id).filter(Boolean)])];
+    const ps = idsP.length ? q(await db.from("ent_proyectos").select("id,nombre,cliente,servicio").in("id", idsP)) ?? [] : [];
+    const idsK = enl.map((e: any) => e.carpeta_id).filter(Boolean);
+    const ks = idsK.length ? q(await db.from("ent_carpetas").select("id,nombre").in("id", idsK)) ?? [] : [];
+    const V = new Map(todasV.map((v: any) => [v.id, v])), C = new Map(cs.map((c: any) => [c.id, c])), P = new Map(ps.map((p: any) => [p.id, p])), K = new Map(ks.map((k: any) => [k.id, k]));
+    const donde = (cid: string) => { const c: any = C.get(cid); const p: any = c && P.get(c.proyecto_id); return { cancion_id: cid, cancion: c?.nombre, proyecto_id: c?.proyecto_id, proyecto: p?.nombre, servicio: p?.servicio }; };
+    const bytes = { r2: 0, sb: 0 };
+    for (const v of todasV as any[]) bytes[v.almacen === "r2" ? "r2" : "sb"] += Number(v.bytes) || 0;
+    return {
+      pendientes: pend.filter((c: any) => V.has(c.version_id)).map((c: any) => ({ ...c, version: (V.get(c.version_id) as any).etiqueta, ...donde((V.get(c.version_id) as any).cancion_id) })),
+      versiones: ultV.map((v: any) => ({ ...v, ...donde(v.cancion_id) })),
+      enlaces: enl.map((e: any) => ({ ...limpiarEnlace(e), destino: e.carpeta_id ? (K.get(e.carpeta_id) as any)?.nombre : e.cancion_id ? (C.get(e.cancion_id) as any)?.nombre : (P.get(e.proyecto_id) as any)?.nombre })),
+      espacio: { ...bytes, archivos: todasV.length, gratisR2: 10 * 1024 ** 3 },
+      almacen: USA_R2 ? "r2" : "sb",
+    };
   },
   async editar_enlace({ b }) {
     const d: Record<string, unknown> = {};

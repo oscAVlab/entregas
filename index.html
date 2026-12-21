@@ -75,10 +75,21 @@
   </aside>
 
   <main class="principal" id="principal">
-    <div class="vacio" id="sin-proyecto">Elige un proyecto o crea uno nuevo.</div>
+    <div class="vacio" id="sin-proyecto" hidden>Elige un proyecto o crea uno nuevo.</div>
+
+    <!-- Portada del dueño -->
+    <div id="vista-inicio" hidden></div>
+
+    <!-- Enlace a una carpeta: portada del cliente con sus proyectos -->
+    <div id="vista-carpeta" hidden>
+      <header class="bienvenida" id="bv-carpeta"></header>
+      <div id="proyectos-carpeta"></div>
+    </div>
 
     <!-- Lista de canciones del proyecto -->
     <div id="vista-lista" hidden>
+      <header class="bienvenida" id="bienvenida" hidden></header>
+      <a class="tecla mini fantasma volver" id="p-volver" href="#" hidden>← Carpeta</a>
       <div class="proyecto-cab">
         <div>
           <h2 id="p-nombre"></h2>
@@ -86,6 +97,7 @@
         </div>
         <span class="hueco"></span>
         <div class="acciones solo-dueno">
+          <label class="tecla subir" title="Elige uno o varios audios: una canción por archivo (o puedes arrastrarlos a la página)">+ Subir audios<input type="file" id="btn-subir-audios" multiple accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg" hidden></label>
           <button class="tecla" id="btn-nueva-cancion">+ Canción</button>
           <button class="tecla" id="btn-compartir">Compartir</button>
           <button class="tecla" id="btn-editar-proyecto">Editar</button>
@@ -105,11 +117,13 @@
         </div>
         <span class="hueco"></span>
         <div class="acciones">
+          <button class="tecla mini solo-dueno" id="tr-compartir" title="Enlace para el cliente solo con esta canción">Compartir canción</button>
           <button class="tecla mini solo-dueno" id="tr-exportar" title="Marcas de los comentarios en min:seg (texto, Audacity, CSV o MIDI)">Exportar marcas</button>
           <button class="tecla mini fantasma solo-dueno" id="tr-editar">editar</button>
         </div>
       </div>
 
+      <p class="pista-cliente" id="pista-cliente" hidden>Escribe abajo lo que oyes y pulsa Enter: el comentario queda en el segundo que está sonando. Cambia de versión con un clic (o ↑ ↓) sin perder el punto. <button class="enlace" id="pista-cerrar" type="button">entendido</button></p>
       <ol class="versiones" id="versiones"></ol>
 
       <div class="onda grande" id="onda-track">
@@ -141,6 +155,9 @@
     </div>
   </main>
 </section>
+
+<!-- Capa al arrastrar audios -->
+<div class="capa-soltar" id="capa-soltar" hidden><div class="capa-caja"><span class="capa-icono"></span><span id="capa-texto"></span></div></div>
 
 <!-- Transporte -->
 <footer class="transporte" id="transporte" hidden>

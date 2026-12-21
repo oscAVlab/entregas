@@ -155,3 +155,18 @@ select u.email, d.creado from public.ent_duenos d join auth.users u on u.id = d.
 
 -- v0.4 (si ya tenías la tabla): almacén por versión
 alter table public.ent_versiones add column if not exists almacen text not null default 'sb' check (almacen in ('sb','r2'));
+
+-- v0.6: un enlace puede apuntar a una carpeta, a un proyecto o a una canción; y cuenta visitas.
+alter table public.ent_enlaces alter column proyecto_id drop not null;
+alter table public.ent_enlaces add column if not exists carpeta_id uuid references public.ent_carpetas(id) on delete cascade;
+alter table public.ent_enlaces add column if not exists cancion_id uuid references public.ent_canciones(id) on delete cascade;
+alter table public.ent_enlaces drop constraint if exists ent_enlaces_alcance;
+alter table public.ent_enlaces add constraint ent_enlaces_alcance check (
+  (carpeta_id is not null and proyecto_id is null and cancion_id is null)
+  or (carpeta_id is null and proyecto_id is not null)
+);
+create index if not exists ent_enl_carp on public.ent_enlaces(carpeta_id);
+create index if not exists ent_enl_canc on public.ent_enlaces(cancion_id);
+create index if not exists ent_enl_proy on public.ent_enlaces(proyecto_id);
+alter table public.ent_enlaces add column if not exists visitas int not null default 0;
+alter table public.ent_enlaces add column if not exists ultimo_acceso timestamptz;

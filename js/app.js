@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas v0.5 — panel de entregas y escucha con clientes.
+// osc[AV]lab Entregas v0.6 — panel de entregas y escucha con clientes.
 // Todo el texto que viene del servidor se pinta con textContent (nunca innerHTML) para evitar XSS.
 (function () {
   "use strict";
@@ -76,7 +76,7 @@
   }
 
   async function api(accion, datos = {}) {
-    if (S.modo === "cliente") return llamar(accion, { token: S.token, clave: S.claveCliente, ...datos }, false);
+    if (S.modo === "cliente") return llamar(accion, { token: S.token, clave: S.claveCliente, proyecto: S.cliPid || undefined, ...datos }, false);
     if (!S.ses) throw Object.assign(new Error("Sesión requerida"), { estado: 401 });
     if (S.ses.caduca && S.ses.caduca * 1000 - 60000 < Date.now()) await refrescar();
     try { return await llamar(accion, datos, true); }
@@ -109,13 +109,14 @@
       return;
     }
     const hsh = location.hash;
-    const mC = hsh.match(/^#\/c\/([A-Za-z0-9_-]{30,60})(?:\/t\/([0-9a-f-]{36}))?$/i);
+    const mC = hsh.match(/^#\/c\/([A-Za-z0-9_-]{30,60})(?:\/p\/([0-9a-f-]{36}))?(?:\/t\/([0-9a-f-]{36}))?$/i);
     if (mC) {
-      if (S.modo !== "cliente" || S.token !== mC[1] || !S.datos) {
+      const pid = mC[2] || null;
+      if (S.modo !== "cliente" || S.token !== mC[1] || (S.cliPid || null) !== pid || !(S.datos || S.carpeta)) {
         pararTodo();
-        if (!(await abrirCompartido(mC[1]))) return;
+        if (!(await abrirCompartido(mC[1], undefined, pid))) return;
       }
-      return mostrar(mC[2]);
+      return S.datos ? mostrar(mC[3]) : mostrarCarpeta();
     }
     if (S.modo === "cliente") { pararTodo(); S.datos = null; }
     S.modo = "dueno";
@@ -134,6 +135,7 @@
     S.proyectoId = null; S.datos = null; S.vista = null;
     pintarArbol();
     mostrar(null);
+    pintarInicio();
   }
 
   function mostrarLogin() {
@@ -193,6 +195,7 @@
         h("div", { class: "carpeta-cab" },
           h("button", { class: "plegar", onclick: () => { abierta ? S.abiertas.delete(c.id) : S.abiertas.add(c.id); localStorage.setItem("ent.carpetas", JSON.stringify([...S.abiertas])); pintarArbol(); } },
             h("span", { class: "flecha" }), c.nombre, h("span", { class: "cuenta" }, dentro.length)),
+          h("button", { class: "tecla mini fantasma", title: "Enlace para el cliente con todos los proyectos de esta carpeta", onclick: () => compartir({ tipo: "carpeta", id: c.id, nombre: c.nombre }) }, "compartir"),
           h("button", { class: "tecla mini fantasma", title: "Renombrar o borrar carpeta", onclick: () => editarCarpeta(c) }, "editar")),
         abierta ? h("div", { class: "carpeta-cuerpo" }, dentro.length ? dentro.map(item) : h("span", { class: "vacio-mini" }, "Vacía")) : null));
     }
@@ -261,17 +264,22 @@
     } catch (e) { estado(e.message, true); return false; }
   }
 
-  async function abrirCompartido(token, clave) {
+  async function abrirCompartido(token, clave, pid = null) {
     S.modo = "cliente";
     S.token = token;
+    S.cliPid = pid;
     S.claveCliente = clave ?? sessionStorage.getItem("ent.clave." + token);
     document.body.classList.add("es-cliente");
     document.body.classList.remove("es-dueno");
     $("#btn-salir").hidden = true;
     try {
-      S.datos = await api("compartido");
+      const r = await api("compartido");
       if (S.claveCliente) sessionStorage.setItem("ent.clave." + token, S.claveCliente);
       mostrarVista("vista-panel");
+      S.enlace = r.enlace;
+      if (r.proyectos) { S.carpeta = r; S.datos = null; return true; } // enlace a carpeta, en su portada
+      S.datos = r;
+      if (r.enlace.alcance !== "carpeta") S.carpeta = null;
       prepararDatos();
       return true;
     } catch (e) {
@@ -315,7 +323,7 @@
     if (!d.canciones.find((c) => c.id === S.activa)) S.activa = null;
   }
 
-  const base = () => (S.modo === "cliente" ? `#/c/${S.token}` : `#/p/${S.proyectoId}`);
+  const base = () => (S.modo === "cliente" ? `#/c/${S.token}` + (S.cliPid ? `/p/${S.cliPid}` : "") : `#/p/${S.proyectoId}`);
   const cancion = (cid) => S.datos?.canciones.find((c) => c.id === cid) || null;
   function versionSel(cid) { return S.datos?.versiones.find((v) => v.id === S.sel[cid]) || null; }
 
@@ -324,22 +332,135 @@
     const d = S.datos;
     if (cid && !cancion(cid)) { history.replaceState(null, "", base()); cid = null; }
     // El cliente con una sola canción entra directo a ella.
-    if (!cid && d && S.modo === "cliente" && d.canciones.length === 1) { cid = d.canciones[0].id; history.replaceState(null, "", `${base()}/t/${cid}`); }
+    if (!cid && d && S.modo === "cliente" && d.canciones.length === 1 && !d.carpeta) { cid = d.canciones[0].id; history.replaceState(null, "", `${base()}/t/${cid}`); }
     S.vista = cid || null;
-    $("#sin-proyecto").hidden = !!d;
+    $("#vista-carpeta").hidden = true;
+    $("#vista-inicio").hidden = !!d || S.modo === "cliente";
+    $("#sin-proyecto").hidden = true;
     $("#vista-lista").hidden = !d || !!S.vista;
     $("#vista-track").hidden = !d || !S.vista;
     if (!d) { $("#ruta").textContent = ""; document.title = "Entregas · osc[AV]lab"; actualizarTransporte(); return; }
+    pintarBienvenida();
     const p = d.proyecto;
     document.body.dataset.servicio = p.servicio || "mix";
-    $("#ruta").textContent = S.vista ? `${p.nombre} / ${cancion(S.vista).nombre}` : p.nombre;
+    $("#ruta").textContent = [d.carpeta?.nombre, p.nombre, S.vista ? cancion(S.vista).nombre : null].filter(Boolean).join(" / ");
     document.title = `${S.vista ? cancion(S.vista).nombre + " · " : ""}${p.nombre} · Entregas`;
     if (S.vista) {
       if (S.activa !== S.vista) activar(S.vista);
       pintarTrack();
+      aplicarIrA();
     } else pintarLista();
     $("#principal").scrollTop = 0;
     actualizarTransporte();
+  }
+
+  // ---------- portada del cliente ----------
+  function bienvenida(titulo, detalle) {
+    const e = S.enlace || {};
+    const disponible = e.caduca ? "Disponible hasta el " + new Date(e.caduca).toLocaleDateString("es-ES", { day: "numeric", month: "long" }) + "." : "";
+    return [
+      h("div", { class: "bv-marca" }, h("img", { src: "img/marca.png", alt: "" }), h("span", null, "Escucha privada · osc[AV]lab")),
+      h("h1", null, e.nombre ? `Hola, ${e.nombre}` : "Hola"),
+      h("p", { class: "bv-titulo" }, titulo),
+      detalle ? h("p", { class: "bv-detalle" }, detalle) : null,
+      h("ol", { class: "bv-pasos" },
+        h("li", null, h("b", null, "Escucha. "), "Pulsa una canción y cambia entre versiones mientras suena: sigue en el mismo punto."),
+        e.permite_comentar ? h("li", null, h("b", null, "Comenta. "), "Escribe lo que oyes y pulsa Enter: queda marcado en ese segundo. Luego puedes editarlo.") : null,
+        e.permite_descarga ? h("li", null, h("b", null, "Descarga. "), "Cada versión tiene su botón de descarga.") : null),
+      disponible ? h("p", { class: "bv-detalle" }, disponible) : null,
+    ];
+  }
+  function pintarBienvenida() {
+    const caja = $("#bienvenida");
+    const d = S.datos;
+    const ver = S.modo === "cliente" && d && !S.vista && !d.carpeta;
+    caja.hidden = !ver;
+    if (ver) caja.replaceChildren(...bienvenida(`${d.proyecto.nombre}${d.proyecto.cliente ? " · " + d.proyecto.cliente : ""}`, SERVICIOS[d.proyecto.servicio]).filter(Boolean));
+    // En la vista de una canción el cliente ve un recordatorio corto (se puede cerrar)
+    const pista = $("#pista-cliente");
+    pista.hidden = !(S.modo === "cliente" && S.vista && d?.enlace?.permite_comentar && !localStorage.getItem("ent.pista"));
+  }
+  $("#pista-cerrar").addEventListener("click", () => { localStorage.setItem("ent.pista", "1"); $("#pista-cliente").hidden = true; });
+
+  // Enlace a una carpeta: portada con sus proyectos
+  function mostrarCarpeta() {
+    const k = S.carpeta;
+    S.vista = null;
+    ["#sin-proyecto", "#vista-lista", "#vista-track", "#vista-inicio"].forEach((x) => ($(x).hidden = true));
+    $("#vista-carpeta").hidden = false;
+    $("#ruta").textContent = k.carpeta?.nombre || "";
+    document.title = `${k.carpeta?.nombre || "Carpeta"} · Entregas`;
+    $("#bv-carpeta").replaceChildren(...bienvenida(k.carpeta?.nombre || "", `${k.proyectos.length} ${k.proyectos.length === 1 ? "proyecto" : "proyectos"}`).filter(Boolean));
+    const cont = $("#proyectos-carpeta");
+    cont.replaceChildren();
+    if (!k.proyectos.length) cont.append(h("div", { class: "vacio" }, "Esta carpeta está vacía de momento."));
+    k.proyectos.forEach((p, i) => cont.append(h("a", { class: "fila-cancion fila-proy", href: `#/c/${S.token}/p/${p.id}`, dataset: { servicio: p.servicio } },
+      h("span", { class: "num" }, String(i + 1).padStart(2, "0")),
+      h("span", { class: "fc-nombre" }, h("b", null, p.nombre), h("span", null, [SERVICIOS[p.servicio], p.cliente].filter(Boolean).join(" · "))),
+      h("span", { class: "fc-dato" }, `${p.canciones} ${p.canciones === 1 ? "canción" : "canciones"}`),
+      h("span", { class: "fc-dato" }, p.ultima ? "act. " + new Date(p.ultima).toLocaleDateString("es-ES", { day: "numeric", month: "short" }) : ""),
+      h("span", { class: "flecha-der" }))));
+    actualizarTransporte();
+  }
+
+  // ---------- portada del dueño ----------
+  async function pintarInicio() {
+    const caja = $("#vista-inicio");
+    $("#sin-proyecto").hidden = true;
+    caja.hidden = false;
+    let r;
+    try { r = await api("inicio"); } catch (e) { estado(e.message, true); return; }
+    if (S.datos) return; // ya abrió un proyecto mientras cargaba
+    const gb = (b) => (b / 1024 ** 3).toFixed(b > 1024 ** 3 ? 2 : 3);
+    const usado = r.espacio.r2, pct = Math.min(100, (usado / r.espacio.gratisR2) * 100);
+    const irCancion = (x, extra) => { S.irA = extra || null; location.hash = `#/p/${x.proyecto_id}/t/${x.cancion_id}`; };
+    const bloque = (titulo, cuenta, ...hijos) => h("section", { class: "bloque" }, h("div", { class: "bloque-titulo" }, h("span", null, titulo), cuenta != null ? h("span", { class: "cuenta" }, cuenta) : null), ...hijos);
+
+    const pend = r.pendientes.length ? h("ol", { class: "lista-com" }, r.pendientes.map((x) => h("li", { class: "com clicable", onclick: () => irCancion(x, { version_id: x.version_id, t: x.t, id: x.id }) },
+      h("span", { class: "avatar" }, iniciales(x.autor)),
+      h("div", { class: "cuerpo" },
+        h("div", { class: "quien" }, h("b", null, x.autor),
+          h("span", { class: "chip-tiempo" }, h("span", { class: "reloj" }), fmtT(x.t, false)),
+          h("span", { class: "chip-v" }, x.version),
+          h("span", null, `${x.proyecto} / ${x.cancion}`),
+          h("span", { class: "cuando" }, fmtFecha(x.creado))),
+        h("p", null, x.texto)))))
+      : h("p", { class: "vacio-mini" }, "Nada pendiente. Los comentarios de clientes sin marcar como «hecho» aparecen aquí.");
+
+    const vers = r.versiones.length ? h("ol", { class: "lista-simple" }, r.versiones.map((v) => h("li", { onclick: () => irCancion(v) },
+      h("b", null, v.etiqueta), h("span", null, `${v.proyecto} / ${v.cancion}`), h("span", { class: "cuando" }, fmtFecha(v.creado)))))
+      : h("p", { class: "vacio-mini" }, "Todavía no hay versiones.");
+
+    const enl = r.enlaces.length ? h("ol", { class: "lista-simple" }, r.enlaces.map((e) => h("li", null,
+      h("b", null, e.nombre || "Sin nombre"),
+      h("span", null, `${ALCANCE[e.alcance]} · ${e.destino || "—"}`),
+      h("span", { class: "cuando" }, e.visitas ? `${e.visitas} vis. · ${fmtFecha(e.ultimo_acceso)}` : "sin abrir"),
+      h("button", { class: "tecla mini fantasma", onclick: async () => { await navigator.clipboard.writeText(urlEnlace(e)); estado("Enlace copiado"); } }, "copiar"))))
+      : h("p", { class: "vacio-mini" }, "No hay enlaces activos. Comparte una carpeta, un proyecto o una canción.");
+
+    caja.replaceChildren(
+      h("div", { class: "proyecto-cab" },
+        h("div", null, h("h2", null, "Inicio"), h("div", { class: "meta" }, `${S.arbol.proyectos.length} proyectos · ${r.espacio.archivos} audios`)),
+        h("span", { class: "hueco" }),
+        h("button", { class: "tecla", onclick: () => $("#btn-nuevo-proyecto").click() }, "+ Proyecto")),
+      h("div", { class: "inicio-rejilla" },
+        bloque("Por responder", r.pendientes.length, pend),
+        h("div", { class: "inicio-col" },
+          bloque("Últimas versiones", null, vers),
+          bloque("Enlaces activos", r.enlaces.length, enl),
+          bloque("Espacio", null,
+            h("div", { class: "medidor" }, h("div", { class: "medidor-lleno", style: `width:${pct.toFixed(1)}%` })),
+            h("p", { class: "meta" }, `R2: ${gb(usado)} GB de 10 GB gratis` + (r.espacio.sb ? ` · Supabase: ${gb(r.espacio.sb)} GB` : ""))))));
+  }
+
+  // Al llegar desde la portada a un comentario: elige su versión, salta al punto y lo resalta.
+  function aplicarIrA() {
+    const x = S.irA;
+    if (!x || !S.vista) return;
+    S.irA = null;
+    if (S.datos.versiones.some((v) => v.id === x.version_id)) elegirVersion(S.vista, x.version_id);
+    saltar(x.t);
+    setTimeout(() => resaltar(x.id), 100);
   }
 
   // ---------- lista de canciones ----------
@@ -349,6 +470,9 @@
     const meta = [SERVICIOS[p.servicio], p.cliente, `${d.canciones.length} ${d.canciones.length === 1 ? "canción" : "canciones"}`];
     if (S.modo === "cliente" && d.enlace?.caduca) meta.push("disponible hasta " + new Date(d.enlace.caduca).toLocaleDateString("es-ES"));
     $("#p-meta").textContent = meta.filter(Boolean).join(" · ");
+    $("#p-volver").hidden = !(S.modo === "cliente" && d.carpeta);
+    $("#p-volver").href = `#/c/${S.token}`;
+    $("#p-volver").textContent = "← " + (d.carpeta?.nombre || "Carpeta");
     $("#p-notas").hidden = !p.notas;
     $("#p-notas").textContent = p.notas || "";
     const cont = $("#canciones");
@@ -365,15 +489,6 @@
         h("span", { class: "fc-dato" }, v?.duracion ? fmtT(v.duracion, false) : ""),
         h("span", { class: "fc-dato", title: "Comentarios" }, nCom ? `${nCom} com.` : ""),
         h("span", { class: "flecha-der" }));
-      if (esDueno) {
-        fila.addEventListener("dragover", (ev) => { ev.preventDefault(); fila.classList.add("soltar"); });
-        fila.addEventListener("dragleave", () => fila.classList.remove("soltar"));
-        fila.addEventListener("drop", (ev) => {
-          ev.preventDefault(); fila.classList.remove("soltar");
-          const f = ev.dataTransfer.files[0];
-          if (f) subirVersion(c, f);
-        });
-      }
       cont.append(fila);
     });
     requestAnimationFrame(() => cont.querySelectorAll(".fila-cancion").forEach((f) => {
@@ -387,7 +502,8 @@
   function pintarTrack() {
     const c = cancion(S.vista), p = S.datos.proyecto;
     $("#t-volver").href = base();
-    $("#t-volver").hidden = S.modo === "cliente" && S.datos.canciones.length === 1;
+    $("#t-volver").hidden = S.modo === "cliente" && S.datos.canciones.length === 1 && !S.datos.carpeta;
+    $("#t-volver").href = S.modo === "cliente" && S.datos.canciones.length === 1 && S.datos.carpeta ? `#/c/${S.token}` : base();
     $("#tr-proy").textContent = [p.nombre, SERVICIOS[p.servicio], p.cliente].filter(Boolean).join(" · ");
     $("#tr-nombre").textContent = c.nombre;
     pintarVersiones();
@@ -404,8 +520,8 @@
     if (esDueno) {
       const li = h("li", { class: "ver-nueva" },
         h("label", { class: "tecla subir" }, "+ Añadir versión",
-          h("input", { type: "file", accept: "audio/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg", hidden: true, onchange: (ev) => { const f = ev.target.files[0]; ev.target.value = ""; if (f) subirVersion(c, f); } })),
-        h("span", { class: "pista" }, "o arrastra el audio aquí"));
+          h("input", { type: "file", multiple: true, accept: "audio/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg", hidden: true, onchange: (ev) => { const fs = [...ev.target.files]; ev.target.value = ""; if (fs.length) subirVersiones(c, fs); } })),
+        h("span", { class: "pista" }, "o arrastra uno o varios audios a cualquier parte de la página"));
       ol.append(li);
     }
     if (!vs.length) ol.append(h("li", { class: "vacio-mini" }, "Sin versiones todavía."));
@@ -429,12 +545,6 @@
           esDueno ? h("button", { class: "tecla mini fantasma", onclick: () => editarVersion(v) }, "editar") : null));
       ol.append(li);
     }
-    if (esDueno) {
-      const zona = $("#vista-track");
-      zona.ondragover = (ev) => { ev.preventDefault(); zona.classList.add("soltar"); };
-      zona.ondragleave = (ev) => { if (!zona.contains(ev.relatedTarget)) zona.classList.remove("soltar"); };
-      zona.ondrop = (ev) => { ev.preventDefault(); zona.classList.remove("soltar"); const f = ev.dataTransfer.files[0]; if (f) subirVersion(c, f); };
-    } else $("#vista-track").ondragover = $("#vista-track").ondrop = null;
   }
 
   function marcarVersiones() {
@@ -877,6 +987,7 @@
     await recargarDatos();
     if (fila?.id) location.hash = `${base()}/t/${fila.id}`;
   });
+  $("#btn-subir-audios").addEventListener("change", (ev) => { const fs = [...ev.target.files]; ev.target.value = ""; if (fs.length) crearDesdeArchivos(fs); });
   $("#tr-editar").addEventListener("click", () => editarCancion(cancion(S.vista)));
 
   async function editarCancion(c) {
@@ -948,34 +1059,129 @@
 
   const MIME_EXT = { wav: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", flac: "audio/flac", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg" };
 
-  async function subirVersion(c, archivo) {
-    const ext = (archivo.name.match(/\.([a-z0-9]+)$/i)?.[1] || "").toLowerCase();
-    const mime = MIME_EXT[ext] || archivo.type;
-    if (!mime || !mime.startsWith("audio/")) return estado("Eso no parece un audio", true);
+  const mimeDe = (archivo) => { const ext = (archivo.name.match(/\.([a-z0-9]+)$/i)?.[1] || "").toLowerCase(); return MIME_EXT[ext] || archivo.type || ""; };
+  const esAudio = (archivo) => mimeDe(archivo).startsWith("audio/");
+  const audiosDe = (lista) => [...(lista || [])].filter(esAudio).sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true }));
+
+  // Nombre de canción a partir del archivo: «02_Grieta_mix_v3.wav» → «Grieta»
+  function nombreDesdeArchivo(n) {
+    let s = n.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[_]+/g, " ");
+    s = s.replace(/^\s*\d{1,3}\s*[-.)]?\s+/, "");
+    s = s.replace(/[\s-]+(v\d+|ver\s*\d+|version\s*\d+|mix|master|máster|mst|rough|maqueta|demo|final|bounce|print|\d{2,4}(bpm)?|\d{6,8})\b.*$/i, "");
+    return s.trim() || n;
+  }
+
+  async function prepararLimites() {
     if (!S.limites) S.limites = await api("limites").catch(() => ({ maxMB: CFG.maxMB }));
-    if (archivo.size > S.limites.maxMB * 1048576) return estado(`Pasa del máximo de ${S.limites.maxMB} MB por archivo.`, true);
+  }
+
+  // Sube un archivo a una canción (sin recargar la vista). meta: {tipo, etiqueta, notas}
+  async function subirArchivo(c, archivo, meta, rotulo = "") {
+    const mime = mimeDe(archivo);
+    if (archivo.size > S.limites.maxMB * 1048576) throw new Error(`${archivo.name} pasa del máximo de ${S.limites.maxMB} MB por archivo.`);
+    estado(`${rotulo}Analizando ${archivo.name}…`);
+    const { picos, duracion, lufs, pico_db } = await analizar(archivo);
+    const prep = await api("preparar_subida", { cancion_id: c.id, archivo: archivo.name, mime, bytes: archivo.size });
+    await subirPut(prep.url, archivo, mime, (p) => estado(`${rotulo}Subiendo ${archivo.name} · ${Math.round(p * 100)} %`), prep.almacen);
+    await api("confirmar_version", { cancion_id: c.id, ruta: prep.ruta, almacen: prep.almacen, archivo: archivo.name, mime, bytes: archivo.size, duracion, picos, lufs, pico_db, ...meta });
+  }
+
+  // Uno o varios audios como versiones nuevas de una canción.
+  async function subirVersiones(c, lista) {
+    const archivos = audiosDe(lista);
+    if (!archivos.length) return estado("Eso no parece un audio (WAV, AIFF, FLAC, MP3, M4A, OGG)", true);
+    await prepararLimites();
     const vs = S.datos.versionesDe(c.id);
     const serv = S.datos.proyecto.servicio || "mix";
-    const nV = vs.filter((x) => x.tipo === "version").length + 1;
+    let nV = vs.filter((x) => x.tipo === "version").length + 1;
     const tipoSug = vs.length ? "version" : "referencia";
-    const r = await pedir(`Nueva versión · ${c.nombre}`, [
+    const varios = archivos.length > 1;
+    const r = await pedir(varios ? `${archivos.length} versiones nuevas · ${c.nombre}` : `Nueva versión · ${c.nombre}`, varios ? [
+      { n: "tipo", e: "Tipo", t: "select", v: "version", op: [["version", `Versiones (v${nV}, v${nV + 1}…)`], ["referencia", `Referencias (${REFERENCIA[serv]})`]] },
+      { n: "notas", e: "Notas (iguales para todas)", t: "textarea" },
+    ] : [
       { n: "tipo", e: "Tipo", t: "select", v: tipoSug, op: [["version", `Versión (v${nV})`], ["referencia", `Referencia (${REFERENCIA[serv]})`]] },
       { n: "etiqueta", e: `Nombre (vacío = «v${nV}» o «${REFERENCIA[serv]}»)`, ph: tipoSug === "version" ? `v${nV}` : REFERENCIA[serv] },
       { n: "notas", e: "Notas (qué cambió)", t: "textarea" },
-    ], archivo.name);
+    ], archivos.map((a) => a.name).join(" · "), { ok: "Subir" });
     if (!r) return;
-    if (!r.etiqueta) r.etiqueta = r.tipo === "version" ? `v${nV}` : REFERENCIA[serv];
-    try {
-      estado("Analizando forma de onda…");
-      const { picos, duracion, lufs, pico_db } = await analizar(archivo);
-      estado("Preparando subida…");
-      const prep = await api("preparar_subida", { cancion_id: c.id, archivo: archivo.name, mime, bytes: archivo.size });
-      await subirPut(prep.url, archivo, mime, (p) => estado(`Subiendo ${archivo.name} · ${Math.round(p * 100)} %`), prep.almacen);
-      await api("confirmar_version", { cancion_id: c.id, ruta: prep.ruta, almacen: prep.almacen, archivo: archivo.name, mime, bytes: archivo.size, duracion, picos, lufs, pico_db, ...r });
-      estado("Versión subida");
-      await recargarDatos();
-    } catch (e) { estado(e.message, true); }
+    let fallos = 0;
+    for (const [k, archivo] of archivos.entries()) {
+      const etiqueta = r.etiqueta || (r.tipo === "version" ? `v${nV}` : REFERENCIA[serv] + (varios && k ? ` ${k + 1}` : ""));
+      try {
+        await subirArchivo(c, archivo, { tipo: r.tipo, etiqueta, notas: r.notas }, varios ? `${k + 1}/${archivos.length} · ` : "");
+        if (r.tipo === "version") nV++;
+      } catch (e) { fallos++; estado(e.message, true); }
+    }
+    if (!fallos) estado(varios ? `${archivos.length} versiones subidas` : "Versión subida");
+    await recargarDatos();
   }
+  const subirVersion = (c, archivo) => subirVersiones(c, [archivo]);
+
+  // Varios audios sueltos en el proyecto: una canción por archivo (o versión si el nombre ya existe).
+  async function crearDesdeArchivos(lista) {
+    const archivos = audiosDe(lista);
+    if (!archivos.length) return estado("Eso no parece un audio (WAV, AIFF, FLAC, MP3, M4A, OGG)", true);
+    if (!S.datos || S.modo !== "dueno") return estado("Abre un proyecto y suelta ahí los audios", true);
+    await prepararLimites();
+    const serv = S.datos.proyecto.servicio || "mix";
+    const campos = archivos.map((a, k) => ({ n: "c" + k, e: a.name, v: nombreDesdeArchivo(a.name), req: true }));
+    const r = await pedir(`Subir ${archivos.length} ${archivos.length === 1 ? "audio" : "audios"} a ${S.datos.proyecto.nombre}`, [
+      { n: "tipo", e: "Tipo", t: "select", v: "version", op: [["version", "Versión (v1, o la siguiente si la canción ya existe)"], ["referencia", `Referencia (${REFERENCIA[serv]})`]] },
+      ...campos,
+    ], "Pon el nombre de la canción de cada archivo. Si ya existe una canción con ese nombre, se añade como versión nueva.", { ok: "Subir" });
+    if (!r) return;
+    const norm = (x) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    let fallos = 0;
+    for (const [k, archivo] of archivos.entries()) {
+      const nombre = r["c" + k];
+      try {
+        let c = S.datos.canciones.find((x) => norm(x.nombre) === norm(nombre));
+        if (!c) {
+          const { fila } = await api("crear", { tipo: "cancion", datos: { nombre, proyecto_id: S.proyectoId, orden: S.datos.canciones.length } });
+          c = fila; S.datos.canciones.push(c);
+        }
+        const nV = S.datos.versiones.filter((x) => x.cancion_id === c.id && x.tipo === "version").length + 1;
+        await subirArchivo(c, archivo, { tipo: r.tipo, etiqueta: r.tipo === "version" ? `v${nV}` : REFERENCIA[serv] }, `${k + 1}/${archivos.length} · `);
+        S.datos.versiones.push({ cancion_id: c.id, tipo: r.tipo, creado: new Date().toISOString() }); // cuenta provisional para el siguiente vN
+      } catch (e) { fallos++; estado(e.message, true); }
+    }
+    if (!fallos) estado("Audios subidos");
+    await recargarDatos();
+  }
+
+  // ---------- arrastrar archivos a cualquier parte ----------
+  // Sobre una canción de la lista o dentro de la canción abierta → versiones; en el resto del proyecto → canciones nuevas.
+  let capaN = 0;
+  const llevaArchivos = (ev) => [...(ev.dataTransfer?.types || [])].includes("Files");
+  document.addEventListener("dragenter", (ev) => {
+    if (!llevaArchivos(ev) || S.modo !== "dueno" || $("#vista-panel").hidden) return;
+    capaN++;
+    const capa = $("#capa-soltar");
+    capa.hidden = false;
+    $("#capa-texto").textContent = !S.datos ? "Abre un proyecto para soltar audios"
+      : S.vista ? `Suelta para añadir versiones a «${cancion(S.vista).nombre}»`
+      : `Suelta para subir a «${S.datos.proyecto.nombre}» (o sobre una canción para añadirle versiones)`;
+  });
+  document.addEventListener("dragleave", (ev) => { if (!llevaArchivos(ev)) return; if (--capaN <= 0) { capaN = 0; $("#capa-soltar").hidden = true; } });
+  document.addEventListener("dragover", (ev) => {
+    if (!llevaArchivos(ev)) return;
+    ev.preventDefault();
+    document.querySelectorAll(".fila-cancion.soltar").forEach((f) => f.classList.remove("soltar"));
+    ev.target.closest?.(".fila-cancion")?.classList.add("soltar");
+  });
+  document.addEventListener("drop", (ev) => {
+    if (!llevaArchivos(ev)) return;
+    ev.preventDefault();
+    capaN = 0; $("#capa-soltar").hidden = true;
+    const fila = ev.target.closest?.(".fila-cancion");
+    document.querySelectorAll(".fila-cancion.soltar").forEach((f) => f.classList.remove("soltar"));
+    if (S.modo !== "dueno" || !S.datos) return;
+    const archivos = ev.dataTransfer.files;
+    if (S.vista) subirVersiones(cancion(S.vista), archivos);
+    else if (fila) subirVersiones(cancion(fila.dataset.id), archivos);
+    else crearDesdeArchivos(archivos);
+  });
 
   function subirPut(url, archivo, mime, progreso, almacen) {
     return new Promise((ok, mal) => {
@@ -1041,45 +1247,57 @@
     return rel.length ? Math.round(L(media(rel)) * 10) / 10 : null;
   }
 
-  // ---------- compartir ----------
-  $("#btn-compartir").addEventListener("click", async () => {
-    const d = S.datos;
-    const base = location.origin + location.pathname;
+  // ---------- compartir: carpeta, proyecto o canción ----------
+  const ALCANCE = { carpeta: "carpeta", proyecto: "proyecto", cancion: "canción" };
+  const urlEnlace = (e) => `${location.origin}${location.pathname}#/c/${e.token}`;
+  function describirEnlace(e) {
+    const cad = e.caduca ? (new Date(e.caduca) < new Date() ? "caducado" : "hasta " + new Date(e.caduca).toLocaleDateString("es-ES")) : "sin caducidad";
+    const visto = e.visitas ? `${e.visitas} ${e.visitas === 1 ? "visita" : "visitas"}, última ${fmtFecha(e.ultimo_acceso)}` : "sin abrir todavía";
+    return [cad, e.con_clave ? "con contraseña" : "sin contraseña", e.permite_comentar ? "comenta" : "solo escucha", e.permite_descarga ? "descarga" : null, visto].filter(Boolean).join(" · ");
+  }
+
+  // objetivo: {tipo: "carpeta"|"proyecto"|"cancion", id, nombre}
+  async function compartir(objetivo) {
+    let enlaces = [];
+    try { enlaces = (await api("enlaces", { tipo: objetivo.tipo, id: objetivo.id })).enlaces; }
+    catch (e) { return estado(e.message, true); }
     const lista = h("div", { class: "enlaces" });
     const pintarLista = () => {
       lista.replaceChildren();
-      if (!d.enlaces.length) lista.append(h("p", { class: "vacio-mini" }, "Aún no hay enlaces para este proyecto."));
-      for (const e of d.enlaces) {
-        const url = `${base}#/c/${e.token}`;
-        const cad = e.caduca ? (new Date(e.caduca) < new Date() ? "caducado" : "hasta " + new Date(e.caduca).toLocaleDateString("es-ES")) : "sin caducidad";
+      if (!enlaces.length) lista.append(h("p", { class: "vacio-mini" }, `Aún no hay enlaces para esta ${ALCANCE[objetivo.tipo]}.`));
+      for (const e of enlaces) {
+        const url = urlEnlace(e);
         lista.append(h("div", { class: "enlace-fila" + (e.activo ? "" : " apagado") },
           h("div", { class: "enl-info" },
-            h("b", null, e.nombre || "Enlace"),
-            h("span", null, [cad, e.con_clave ? "con contraseña" : "sin contraseña", e.permite_comentar ? "comenta" : "solo escucha", e.permite_descarga ? "descarga" : null].filter(Boolean).join(" · ")),
+            h("b", null, e.nombre || "Enlace sin nombre"),
+            h("span", null, describirEnlace(e)),
             h("input", { class: "url", value: url, readonly: true, onclick: (ev) => ev.target.select() })),
           h("div", { class: "enl-acc" },
             h("button", { type: "button", class: "tecla mini", onclick: async () => { await navigator.clipboard.writeText(url); estado("Enlace copiado"); } }, "Copiar"),
             h("button", { type: "button", class: "tecla mini", onclick: async () => { const r = await api("editar_enlace", { id: e.id, activo: !e.activo }); e.activo = r.fila.activo; pintarLista(); } }, e.activo ? "Desactivar" : "Activar"),
-            h("button", { type: "button", class: "tecla mini fantasma", onclick: async () => { await api("borrar", { tipo: "enlace", id: e.id }); d.enlaces = d.enlaces.filter((x) => x !== e); pintarLista(); } }, "Borrar"))));
+            h("button", { type: "button", class: "tecla mini fantasma", onclick: async () => { await api("borrar", { tipo: "enlace", id: e.id }); enlaces = enlaces.filter((x) => x !== e); pintarLista(); } }, "Borrar"))));
       }
     };
     pintarLista();
-    const r = await pedir("Compartir proyecto", [
+    const que = objetivo.tipo === "carpeta" ? "Verá todos los proyectos de la carpeta, también los que añadas después."
+      : objetivo.tipo === "cancion" ? "Verá solo esta canción con todas sus versiones." : "Verá todas las canciones del proyecto.";
+    const r = await pedir(`Compartir ${ALCANCE[objetivo.tipo]} · ${objetivo.nombre}`, [
       { n: "nombre", e: "Nombre del cliente (así firmarán sus comentarios; vacío = cada uno pone el suyo la primera vez)" },
       { n: "clave", e: "Contraseña (opcional)", t: "password" },
       { n: "dias", e: "Caduca en días (0 = nunca)", t: "number", v: 30, min: 0, max: 3650 },
       { n: "permite_comentar", e: "Puede comentar", t: "checkbox", v: true },
       { n: "permite_descarga", e: "Puede descargar los audios", t: "checkbox", v: false },
-    ], null, { antes: lista, ok: "Crear enlace" });
+    ], que, { antes: lista, ok: "Crear enlace" });
     if (!r) return;
     try {
-      const { enlace } = await api("crear_enlace", { proyecto_id: S.proyectoId, ...r, dias: Number(r.dias) || 0 });
-      d.enlaces.push(enlace);
-      await navigator.clipboard.writeText(`${base}#/c/${enlace.token}`).catch(() => {});
+      const { enlace } = await api("crear_enlace", { [objetivo.tipo + "_id"]: objetivo.id, ...r, dias: Number(r.dias) || 0 });
+      await navigator.clipboard.writeText(urlEnlace(enlace)).catch(() => {});
       estado("Enlace creado y copiado");
-      $("#btn-compartir").click();
+      compartir(objetivo);
     } catch (e) { estado(e.message, true); }
-  });
+  }
+  $("#btn-compartir").addEventListener("click", () => compartir({ tipo: "proyecto", id: S.proyectoId, nombre: S.datos.proyecto.nombre }));
+  $("#tr-compartir").addEventListener("click", () => { const c = cancion(S.vista); compartir({ tipo: "cancion", id: c.id, nombre: c.nombre }); });
 
   // ---------- diálogo genérico ----------
   function pedir(titulo, campos, subtitulo, extra = {}) {

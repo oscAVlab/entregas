@@ -307,3 +307,48 @@ hr { border: 0; border-top: 1px solid var(--linea); width: 100%; margin: 4px 0; 
   .lcd { white-space: nowrap; padding: 6px 8px; }
   .lcd-total, #t-atras, #t-adelante { display: none; }
 }
+
+/* ---------- v0.6: portadas, carpeta del cliente, arrastrar ---------- */
+#vista-inicio, #vista-carpeta { max-width: 1120px; margin: 0 auto; }
+.volver { margin-bottom: 10px; }
+.bienvenida {
+  border: 1px solid var(--linea); border-radius: 6px; background: var(--ink-2);
+  padding: 22px 24px; margin-bottom: 22px; box-shadow: inset 3px 0 0 var(--acento);
+}
+.bv-marca { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tenue); }
+.bv-marca img { width: 22px; opacity: .9; }
+.bienvenida h1 { margin: 12px 0 2px; font-size: 26px; font-weight: 500; color: var(--paper); }
+.bv-titulo { margin: 0; font-size: 16px; color: var(--texto); }
+.bv-detalle { margin: 4px 0 0; color: var(--tenue); font-size: 13px; }
+.bv-pasos { margin: 14px 0 6px; padding-left: 20px; color: var(--tenue); font-size: 13px; display: grid; gap: 4px; max-width: 72ch; }
+.bv-pasos b { color: var(--paper); font-weight: 500; }
+.fila-proy { grid-template-columns: 34px minmax(160px, 1fr) 110px 90px 14px; }
+.pista-cliente { font-size: 13px; color: var(--tenue); border-left: 2px solid var(--acento); padding: 4px 0 4px 12px; margin: 0 0 14px; }
+
+.inicio-rejilla { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; align-items: start; }
+.inicio-col { display: grid; gap: 18px; }
+.bloque { border: 1px solid var(--linea); border-radius: 6px; background: var(--ink-2); padding: 12px 14px; min-width: 0; }
+.bloque-titulo { display: flex; align-items: center; gap: 8px; color: var(--paper); font-size: 13px; padding-bottom: 8px; border-bottom: 1px solid var(--linea); }
+.bloque-titulo .cuenta { margin-left: 0; }
+.com.clicable { cursor: pointer; }
+.com.clicable:hover { background: var(--ink-3); }
+.lista-simple { list-style: none; margin: 0; padding: 0; }
+.lista-simple li { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid #1f1d1a; font-size: 12px; color: var(--tenue); cursor: pointer; min-width: 0; }
+.lista-simple li:last-child { border-bottom: 0; }
+.lista-simple li:hover { color: var(--texto); }
+.lista-simple b { color: var(--paper); font-weight: 500; font-size: 13px; white-space: nowrap; }
+.lista-simple span:not(.cuando) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.medidor { height: 10px; margin: 12px 0 6px; background: #070707; border: 1px solid #000; border-radius: 2px; box-shadow: inset 0 1px 3px rgba(0,0,0,.8); overflow: hidden; }
+.medidor-lleno { height: 100%; background: repeating-linear-gradient(90deg, var(--turq) 0 3px, transparent 3px 4px); }
+
+.capa-soltar { position: fixed; inset: 0; z-index: 50; background: rgba(5,5,5,.72); display: grid; place-items: center; pointer-events: none; }
+.capa-caja { border: 2px dashed var(--turq); border-radius: 10px; padding: 34px 40px; background: var(--ink-2); color: var(--paper); display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 520px; text-align: center; }
+.capa-icono { width: 28px; height: 28px; border-left: 3px solid var(--turq); border-bottom: 3px solid var(--turq); transform: rotate(-45deg); margin-top: -10px; }
+@media (max-width: 980px) {
+  .inicio-rejilla { grid-template-columns: 1fr; }
+  .fila-proy { grid-template-columns: 26px 1fr 14px; }
+  .fila-proy .fc-dato { display: none; }
+  .bienvenida { padding: 16px; }
+}
+.plegar { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.carpeta-cab .tecla.mini { padding: 3px 5px; }

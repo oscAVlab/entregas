@@ -7,6 +7,9 @@ Web privada para entregar y revisar versiones de producción, mezcla y máster c
 - **Comentarios en la línea de tiempo**, con «hecho» y notas internas que el cliente no ve. Se actualizan solos cada 20 s.
 - **Enlaces para clientes sin cuenta**: contraseña opcional, caducidad, permitir comentar y/o descargar, se pueden desactivar.
 - **Exportar marcas** en tiempo real (h:mm:ss.mmm), sin tempo, para temas con o sin tempo fijo: lista de texto, etiquetas de Audacity, CSV (con SMPTE 25 fps) y MIDI a 120 BPM fijos (en Live: set a 120 y audio sin Warp, cada marca cae en su segundo).
+- **Compartir** una carpeta (todos sus proyectos, también los futuros), un proyecto o una sola canción; cada enlace cuenta visitas.
+- **Arrastrar audios** a cualquier parte: dentro de una canción o sobre su fila = versiones nuevas; en el proyecto = una canción por archivo (el nombre se saca del archivo).
+- **Portadas**: la tuya (por responder, últimas versiones, enlaces activos, espacio usado en R2) y la del cliente (bienvenida con su nombre y cómo usarla).
 - **Vista de canción**: versiones en lista vertical (la más nueva arriba); al cambiar de versión sigue sonando en el mismo punto (también con ↑ ↓).
 - **Comentarios rápidos**: escribe y pulsa Enter, se guarda en el punto que suena; el nombre lo pone el enlace del cliente (o se pide una vez) y luego se puede editar texto y punto.
 
