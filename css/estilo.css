@@ -11,6 +11,9 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Inter", Arial, sans-serif;
   --r: 4px;
+  --onda-base: rgba(244,241,234,0.38); --onda-lleno: #00B3A4; --onda-plano: rgba(244,241,234,0.2);
+  --sep: #1f1d1a;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -149,7 +152,7 @@ body.es-cliente .biblioteca, body.es-cliente .solo-dueno { display: none; }
 .subir { cursor: pointer; }
 .ver {
   display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 84px 48px 104px auto; align-items: center; gap: 12px;
-  padding: 7px 10px; border-bottom: 1px solid #1f1d1a; cursor: pointer; font-size: 12px; color: var(--tenue);
+  padding: 7px 10px; border-bottom: 1px solid var(--sep); cursor: pointer; font-size: 12px; color: var(--tenue);
 }
 .ver:last-child { border-bottom: 0; }
 .ver:hover { background: var(--ink-3); }
@@ -223,7 +226,7 @@ body.es-cliente .biblioteca, body.es-cliente .solo-dueno { display: none; }
 .lista-cab input[type=search] { padding: 4px 8px; font-size: 12px; width: 150px; }
 .interruptor { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
 .lista-com { list-style: none; margin: 0; padding: 0; }
-.com { display: flex; gap: 12px; padding: 12px 4px; border-bottom: 1px solid #1f1d1a; transition: background .3s; }
+.com { display: flex; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--sep); transition: background .3s; }
 .com.resaltado { background: var(--ink-soft); }
 .com.resuelto p { color: var(--mute); }
 .com.privado { border-left: 2px solid var(--mute); padding-left: 8px; }
@@ -333,7 +336,7 @@ hr { border: 0; border-top: 1px solid var(--linea); width: 100%; margin: 4px 0; 
 .com.clicable { cursor: pointer; }
 .com.clicable:hover { background: var(--ink-3); }
 .lista-simple { list-style: none; margin: 0; padding: 0; }
-.lista-simple li { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid #1f1d1a; font-size: 12px; color: var(--tenue); cursor: pointer; min-width: 0; }
+.lista-simple li { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--sep); font-size: 12px; color: var(--tenue); cursor: pointer; min-width: 0; }
 .lista-simple li:last-child { border-bottom: 0; }
 .lista-simple li:hover { color: var(--texto); }
 .lista-simple b { color: var(--paper); font-weight: 500; font-size: 13px; white-space: nowrap; }
@@ -387,7 +390,7 @@ img.portada { border: 1px solid #000; box-shadow: 0 1px 0 rgba(255,255,255,.04);
 .escuchas { margin-top: 26px; border-top: 1px solid var(--linea); padding-top: 12px; }
 .lista-esc { list-style: none; margin: 0; padding: 0; }
 .lista-esc .esc { display: grid; grid-template-columns: 26px minmax(70px, auto) auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px;
-  padding: 7px 2px; border-bottom: 1px solid #1f1d1a; font-size: 12px; color: var(--tenue); min-width: 0; }
+  padding: 7px 2px; border-bottom: 1px solid var(--sep); font-size: 12px; color: var(--tenue); min-width: 0; }
 .lista-esc .esc:last-child { border-bottom: 0; }
 .lista-esc .esc[onclick], .bloque .lista-esc .esc { cursor: pointer; }
 .lista-esc .esc:hover { color: var(--texto); }
@@ -438,3 +441,32 @@ body.es-dueno .solo-cliente { display: none; }
 .lista-aprob li { flex-wrap: nowrap; }
 .lista-aprob .sello-imprime { margin-left: 0; }
 .bloque:has(.lista-aprob) { margin-bottom: 18px; border-color: var(--turq-deep); }
+
+/* ---------- v0.11 tema paper ---------- */
+/* Las variables mantienen su papel: --ink = fondo más hondo, --paper = texto más fuerte. En paper se invierten. */
+html[data-tema="paper"] {
+  color-scheme: light;
+  --ink: #F4F1EA; --ink-2: #ECE8DF; --ink-3: #E3DED2; --ink-soft: #D9D3C6;
+  --linea: #D2CBBC; --linea-2: #BDB5A4; --sep: #DFD9CC;
+  --paper: #0D0D0C; --texto: #26241F; --tenue: #5F5B52; --mute: #858073;
+  --turq-soft: #007A6F; --master: #26241F; --produ: #9A7520;
+  --onda-base: rgba(13,13,12,0.30); --onda-lleno: #007A6F; --onda-plano: rgba(13,13,12,0.18);
+}
+html[data-tema="paper"] .tecla { border-bottom-color: #A9A190; box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 1px 0 rgba(0,0,0,.12); }
+html[data-tema="paper"] .tecla:active { box-shadow: inset 0 1px 2px rgba(0,0,0,.18); }
+html[data-tema="paper"] .tecla.primaria { color: #F4F1EA; }
+html[data-tema="paper"] .tecla.imprime { color: #0D0D0C; }
+html[data-tema="paper"] .marca-com, html[data-tema="paper"] .chip-tiempo { box-shadow: none; }
+html[data-tema="paper"] dialog::backdrop, html[data-tema="paper"] .capa-soltar { background: rgba(38,36,31,.45); }
+html[data-tema="paper"] img.portada { border-color: var(--linea-2); }
+/* la marca: versión tinta sobre papel */
+html[data-tema="paper"] img[src$="marca-oscuro-ancha.png"] { content: url("../img/marca-claro-ancha.png"); }
+
+/* selector de tema en la barra: dos teclas juntas, como un conmutador */
+.selector-tema { display: inline-flex; border: 1px solid var(--linea-2); border-radius: 3px; overflow: hidden; flex: none; }
+.selector-tema button {
+  background: var(--ink-3); border: 0; padding: 4px 9px; font: 11px var(--mono); color: var(--tenue); cursor: pointer;
+}
+.selector-tema button + button { border-left: 1px solid var(--linea-2); }
+.selector-tema button[aria-pressed="true"] { background: var(--ink); color: var(--paper); box-shadow: inset 0 -2px 0 var(--turq); }
+@media (max-width: 640px) { .selector-tema button { padding: 4px 6px; } }

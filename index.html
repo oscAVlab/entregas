@@ -14,6 +14,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="img/icono-oscuro-32.png" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="img/icono-180.png">
 <link rel="stylesheet" href="css/estilo.css">
+<script src="js/tema.js"></script>
 </head>
 <body class="cargando">
 <header class="barra">
@@ -22,6 +23,10 @@
   <span class="ruta" id="ruta"></span>
   <span class="hueco"></span>
   <span class="estado" id="estado"></span>
+  <div class="selector-tema" role="group" aria-label="Tema">
+    <button type="button" data-tema="dark" title="Modo dark">Dark</button>
+    <button type="button" data-tema="paper" title="Modo paper">Paper</button>
+  </div>
   <button class="tecla" id="btn-salir" hidden>Salir</button>
 </header>
 

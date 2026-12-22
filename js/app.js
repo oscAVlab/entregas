@@ -713,7 +713,25 @@
   });
 
   // ---------- forma de onda ----------
-  const COL = { base: "rgba(244,241,234,0.38)", lleno: "#00B3A4", plano: "rgba(244,241,234,0.2)" };
+  // Colores de la onda según el tema (variables --onda-* del CSS).
+  const COL = {};
+  function leerColores() {
+    const cs = getComputedStyle(document.documentElement);
+    COL.base = cs.getPropertyValue("--onda-base").trim() || "rgba(244,241,234,0.38)";
+    COL.lleno = cs.getPropertyValue("--onda-lleno").trim() || "#00B3A4";
+    COL.plano = cs.getPropertyValue("--onda-plano").trim() || "rgba(244,241,234,0.2)";
+  }
+  leerColores();
+  function pintarSelectorTema() {
+    const t = window.ferroTema ? window.ferroTema.actual() : "dark";
+    document.querySelectorAll(".selector-tema button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tema === t)));
+  }
+  document.querySelectorAll(".selector-tema button").forEach((b) => b.addEventListener("click", () => window.ferroTema && window.ferroTema.poner(b.dataset.tema)));
+  document.addEventListener("ferro:tema", () => {
+    leerColores(); pintarSelectorTema();
+    if (S.vista) dibujarTrack(); else if (S.datos) pintarLista();
+  });
+  pintarSelectorTema();
   function dibujarOnda(cv, picos, color, ancho, alto) {
     const dpr = window.devicePixelRatio || 1;
     cv.width = Math.round(ancho * dpr); cv.height = Math.round(alto * dpr);
