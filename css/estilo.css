@@ -420,3 +420,21 @@ dialog:has(.dlg-datos) { width: min(860px, 94vw); max-width: none; }
 .marca-com.arrastrando::after { content: attr(data-t); position: absolute; top: 26px; left: 50%; transform: translateX(-50%);
   font: 11px var(--mono); color: var(--turq-soft); background: var(--ink); border: 1px solid var(--linea-2); padding: 1px 5px; border-radius: 2px; white-space: nowrap; }
 @media (max-width: 980px) { .marca-com.arrastrando::before { top: -110px; height: 108px; } }
+
+/* ---------- v0.10: «Se imprime» ---------- */
+body.es-dueno .solo-cliente { display: none; }
+.tecla.imprime { background: var(--turq); color: var(--ink); border-color: var(--turq-deep); font-weight: 600; }
+.tecla.imprime:hover { background: var(--turq-soft); }
+.tecla.imprime.aprobada { background: transparent; color: var(--turq); border-color: var(--turq); }
+.sello-imprime { display: inline-block; font: 600 10px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--turq);
+  border: 1.5px solid var(--turq); border-radius: 2px; padding: 3px 5px 2px; transform: rotate(-3deg); margin-left: 8px; white-space: nowrap; }
+.sello-imprime.grande { font-size: 11px; padding: 4px 7px 3px; margin-left: 0; }
+.aprob-info { border: 1px solid var(--turq-deep); background: rgba(0,179,164,.06); border-radius: 4px; padding: 8px 12px; margin: -6px 0 16px; display: grid; gap: 6px; }
+.aprob { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; color: var(--texto); }
+.aprob b { color: var(--paper); font-size: 14px; font-weight: 500; }
+.aprob .tenue { color: var(--tenue); }
+.aprob-nota { color: var(--paper); font-style: italic; }
+.aprob .error { color: #E0A33A; }
+.lista-aprob li { flex-wrap: nowrap; }
+.lista-aprob .sello-imprime { margin-left: 0; }
+.bloque:has(.lista-aprob) { margin-bottom: 18px; border-color: var(--turq-deep); }

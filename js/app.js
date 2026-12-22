@@ -391,6 +391,8 @@
     const d = S.datos;
     d.versiones.sort((a, b) => a.creado.localeCompare(b.creado));
     d.versionesDe = (cid) => d.versiones.filter((v) => v.cancion_id === cid);
+    d.aprobaciones ||= [];
+    d.aprobadasDe = (cid) => d.aprobaciones.filter((a) => a.cancion_id === cid);
     for (const c of d.canciones) {
       const vs = d.versionesDe(c.id);
       if (!vs.find((v) => v.id === S.sel[c.id])) S.sel[c.id] = vs.length ? vs[vs.length - 1].id : null;
@@ -523,6 +525,12 @@
         h("div", null, h("h2", null, "Inicio"), h("div", { class: "meta" }, `${S.arbol.proyectos.length} proyectos · ${r.espacio.archivos} audios`)),
         h("span", { class: "hueco" }),
         h("button", { class: "tecla", onclick: () => $("#btn-nuevo-proyecto").click() }, "+ Proyecto")),
+      r.aprobaciones?.length ? bloque("Se imprime", r.aprobaciones.length, h("ol", { class: "lista-simple lista-aprob" }, r.aprobaciones.map((a) => h("li", { onclick: () => a.proyecto_id && irCancion({ proyecto_id: a.proyecto_id, cancion_id: a.cancion_id }, a.version_id ? { version_id: a.version_id, t: 0 } : null) },
+        h("span", { class: "sello-imprime" }, "se imprime"),
+        h("b", null, `${a.cancion} · ${a.etiqueta}`),
+        h("span", null, `${a.proyecto} · ${a.archivo} · subida ${fmtFecha(a.version_creado)}`),
+        h("span", null, `${a.quien}${a.nota ? ` · «${a.nota}»` : ""}`),
+        h("span", { class: "cuando" }, fmtFecha(a.creado)))))) : null,
       h("div", { class: "inicio-rejilla" },
         h("div", { class: "inicio-col" },
           bloque("Por responder", r.pendientes.length, pend),
@@ -575,7 +583,8 @@
       const fila = h("a", { class: "fila-cancion" + (c.id === S.activa && sonando ? " suena" : ""), href: `${base()}/t/${c.id}`, dataset: { id: c.id } },
         numOPortada(i, c.portada_url),
         h("span", { class: "fc-nombre" }, h("b", null, c.nombre),
-          h("span", null, vs.length ? `${vs.length} ${vs.length === 1 ? "versión" : "versiones"} · última ${v.etiqueta}` : "sin versiones")),
+          h("span", null, vs.length ? `${vs.length} ${vs.length === 1 ? "versión" : "versiones"} · última ${v.etiqueta}` : "sin versiones",
+            ...d.aprobadasDe(c.id).slice(0, 1).map((a) => h("span", { class: "sello-imprime" }, `se imprime ${a.etiqueta}`)))),
         h("span", { class: "mini-onda" }, h("canvas")),
         h("span", { class: "fc-dato" }, v?.duracion ? fmtT(v.duracion, false) : ""),
         h("span", { class: "fc-dato", title: "Comentarios" }, nCom ? `${nCom} com.` : ""),
@@ -601,6 +610,7 @@
     $("#tr-portada").replaceChildren(...(tp ? [tp] : []));
     $("#tr-portada").hidden = !tp;
     if (S.modo === "dueno") cargarEscuchas(c.id);
+    pintarAprobacion();
     pintarVersiones();
     dibujarTrack();
     pintarEscribir();
@@ -629,7 +639,9 @@
         onkeydown: (ev) => { if (ev.key === "Enter") elegirVersion(c.id, v.id, true); },
       },
         h("span", { class: "ver-play" }, h("span", { class: "icono-play" })),
-        h("span", { class: "ver-nombre" }, h("b", null, v.etiqueta), h("span", null, v.archivo)),
+        h("span", { class: "ver-nombre" }, h("b", null, v.etiqueta), h("span", null, v.archivo),
+          ...S.datos.aprobadasDe(c.id).filter((a) => a.version_id === v.id).slice(0, 1).map((a) =>
+            h("span", { class: "sello-imprime", title: `Aprobada por ${a.quien} el ${fmtFecha(a.creado)}` }, "se imprime"))),
         h("span", { class: "chip-v tipo-" + v.tipo }, v.tipo === "referencia" ? "ref" : "versión"),
         h("span", { class: "lufs" + (g < 0.999 ? " on" : ""), title: "Sonoridad integrada · pico de muestra" + (g < 0.999 ? ` · igualado ${(20 * Math.log10(g)).toFixed(1)} dB` : "") },
           v.lufs != null ? `${v.lufs.toFixed(1)} LUFS` : ""),
@@ -649,6 +661,56 @@
       li.classList.toggle("suena", li.dataset.id === sonando);
     });
   }
+
+  // ---------- «Se imprime»: el cliente aprueba la versión final ----------
+  function pintarAprobacion() {
+    const c = cancion(S.vista);
+    if (!c) return;
+    const v = versionSel(c.id), mias = S.datos.aprobadasDe(c.id);
+    const btn = $("#tr-aprobar");
+    btn.hidden = S.modo !== "cliente" || !v;
+    if (S.modo === "cliente" && v) {
+      const ya = mias.find((a) => a.version_id === v.id);
+      btn.classList.toggle("aprobada", !!ya);
+      btn.textContent = ya ? `✓ Se imprime · ${v.etiqueta}` : `Se imprime · ${v.etiqueta}`;
+      btn.title = ya ? `Aprobaste esta versión el ${fmtFecha(ya.creado)}. Pulsa para retirarlo.` : "Aprueba esta versión como la final";
+    }
+    // Estudio: qué versión aprobó cada enlace, con archivo y fechas.
+    const info = $("#tr-aprob-info");
+    info.hidden = S.modo !== "dueno" || !mias.length;
+    if (S.modo === "dueno") info.replaceChildren(...mias.map((a) => h("div", { class: "aprob" },
+      h("span", { class: "sello-imprime grande" }, "se imprime"),
+      h("b", null, a.etiqueta),
+      h("span", null, a.archivo),
+      h("span", { class: "tenue" }, `subida ${fmtFecha(a.version_creado)}`),
+      h("span", null, `aprobada por ${a.quien} · ${fmtFecha(a.creado)}`),
+      a.nota ? h("span", { class: "aprob-nota" }, `«${a.nota}»`) : null,
+      a.version_id && S.datos.versiones.some((x) => x.id === a.version_id) ? null : h("span", { class: "error" }, "(esa versión ya no está en Ferro)"),
+      h("button", { class: "enlace", onclick: async () => { await api("retirar_aprobacion", { id: a.id }); S.datos.aprobaciones = S.datos.aprobaciones.filter((x) => x.id !== a.id); pintarAprobacion(); pintarVersiones(); } }, "retirar"))));
+  }
+  $("#tr-aprobar").addEventListener("click", async () => {
+    const c = cancion(S.vista), v = versionSel(S.vista);
+    if (!c || !v) return;
+    const ya = S.datos.aprobadasDe(c.id).find((a) => a.version_id === v.id);
+    try {
+      if (ya) {
+        const r = await pedir("¿Retirar «se imprime»?", [], `Dejarás de dar «${v.etiqueta}» de «${c.nombre}» como versión final.`, { ok: "Retirar" });
+        if (!r) return;
+        await api("retirar_aprobacion_cliente", { id: ya.id });
+        S.datos.aprobaciones = S.datos.aprobaciones.filter((x) => x.id !== ya.id);
+        estado("Aprobación retirada");
+      } else {
+        const otra = S.datos.aprobadasDe(c.id)[0];
+        const r = await pedir("Se imprime", [{ n: "nota", e: "Nota para el estudio (opcional)", t: "textarea" }],
+          `Confirmas que «${v.etiqueta}» (${v.archivo}) es la versión final de «${c.nombre}».` + (otra ? ` Sustituye a tu aprobación de «${otra.etiqueta}».` : ""), { ok: "Se imprime" });
+        if (!r) return;
+        const { aprobacion } = await api("aprobar_cliente", { version_id: v.id, nota: r.nota || undefined, autor: firma() || undefined });
+        S.datos.aprobaciones = [aprobacion, ...S.datos.aprobaciones.filter((x) => x.cancion_id !== c.id)];
+        estado(`«${v.etiqueta}» se imprime. El estudio ya lo sabe.`);
+      }
+      pintarAprobacion(); pintarVersiones();
+    } catch (e) { estado(e.message, true); }
+  });
 
   // ---------- forma de onda ----------
   const COL = { base: "rgba(244,241,234,0.38)", lleno: "#00B3A4", plano: "rgba(244,241,234,0.2)" };
@@ -951,7 +1013,7 @@
     const fijar = () => { try { a.currentTime = Math.min(t, Math.max(0, (a.duration || nuevo.duracion || t) - 0.05)); } catch { /* aún sin datos */ } };
     if (a.readyState >= 1) fijar(); else a.addEventListener("loadedmetadata", fijar, { once: true });
     if (seguia || clicFila) { sonando = nuevo.id; ctxAudio?.resume(); a.play().catch((e) => { if (e.name !== "AbortError" && sonando === nuevo.id) { sonando = null; actualizarTransporte(); } }); bucle(); } else sonando = null;
-    if (S.vista === cid) { marcarVersiones(); dibujarTrack(); pintarComentarios(); }
+    if (S.vista === cid) { marcarVersiones(); dibujarTrack(); pintarComentarios(); pintarAprobacion(); }
     actualizarTransporte();
   }
 
@@ -1628,6 +1690,11 @@
           if (vistos.has(x.id)) continue;
           vistos.add(x.id);
           if (!primera) APP.avisar({ titulo: `${x.autor} · ${x.proyecto} / ${x.cancion}`, texto: `${fmtT(x.t, false)} · ${x.texto}`, hash: `#/p/${x.proyecto_id}/t/${x.cancion_id}`, irA: { version_id: x.version_id, t: x.t, id: x.id } });
+        }
+        for (const a of (r.aprobaciones || []).slice().reverse()) {
+          if (vistos.has(a.id)) continue;
+          vistos.add(a.id);
+          if (!primera) APP.avisar({ titulo: `Se imprime · ${a.proyecto} / ${a.cancion}`, texto: `${a.quien} aprobó ${a.etiqueta} (${a.archivo})`, hash: `#/p/${a.proyecto_id}/t/${a.cancion_id}`, irA: a.version_id ? { version_id: a.version_id, t: 0 } : null });
         }
         primera = false;
         localStorage.setItem("ent.vistos", JSON.stringify([...vistos].slice(-500)));

@@ -1,4 +1,4 @@
-// osc[AV]lab Entregas · Edge Function "entregas" v0.8 (portadas + escuchas)
+// osc[AV]lab Entregas · Edge Function "entregas" v0.9 (portadas + escuchas + «se imprime»)
 // Única puerta entre la web (GitHub Pages) y Supabase.
 // - La web NO lleva ninguna clave: habla solo con esta función.
 // - La service role vive aquí (variable de entorno del servidor, nunca en el repo).
@@ -261,9 +261,15 @@ async function cargarProyecto(proyectoId: string, enlaceId: string | null, permi
   ponerPortada(proyecto, m);
   proyecto.carpeta_portada_url = k?.portada ? m.get(k.portada) ?? null : null;
   canciones.forEach((c: any) => ponerPortada(c, m));
-  return { proyecto, canciones, versiones, comentarios };
+  // «Se imprime»: aprobaciones vigentes (el cliente solo ve las de su enlace).
+  let aq = db.from("ent_aprobaciones").select(CAMPOS_APR).is("retirada", null).order("creado", { ascending: false });
+  aq = idsC.length ? aq.in("cancion_id", idsC) : aq.eq("cancion_id", "00000000-0000-0000-0000-000000000000");
+  if (enlaceId) aq = aq.eq("enlace_id", enlaceId);
+  const aprobaciones = (q(await aq) ?? []).map((a: any) => (enlaceId ? (({ enlace_id, ...r }) => r)(a) : a));
+  return { proyecto, canciones, versiones, comentarios, aprobaciones };
 }
 
+const CAMPOS_APR = "id,enlace_id,version_id,cancion_id,quien,nota,etiqueta,archivo,bytes,version_creado,cancion,proyecto,creado";
 const CAMPOS_COM = "id,version_id,t,texto,autor,es_dueno,privado,resuelto,creado,enlace_id";
 // enlaceId: si se pasa, es la vista de un cliente (sin notas internas) y se marca «mio» en sus comentarios.
 async function cargarComentarios(idsV: string[], enlaceId: string | null) {
@@ -466,6 +472,31 @@ const PUBLICAS: Record<string, (c: Ctx) => Promise<unknown>> = {
     await limite(`com:${ip}`, 15, 60);
     const e = await enlaceValido(b.token, b.clave, ip);
     q(await db.from("ent_comentarios").delete().eq("id", id(b.id)).eq("enlace_id", e.id));
+    return { ok: true };
+  },
+  // «Se imprime»: el cliente aprueba una versión de una canción. Sustituye a su aprobación anterior de esa canción.
+  async aprobar_cliente({ b, ip }) {
+    await limite(`apr:${ip}`, 10, 60);
+    const e = await enlaceValido(b.token, b.clave, ip);
+    const vid = id(b.version_id);
+    if (!(await idsVersionesEnlace(e)).includes(vid)) throw new Fallo(404, "Versión no encontrada");
+    const v = q(await db.from("ent_versiones").select("id,cancion_id,etiqueta,archivo,bytes,creado").eq("id", vid).single());
+    const c = q(await db.from("ent_canciones").select("nombre,proyecto_id").eq("id", v.cancion_id).single());
+    const p = q(await db.from("ent_proyectos").select("nombre").eq("id", c.proyecto_id).single());
+    const ahora = new Date().toISOString();
+    q(await db.from("ent_aprobaciones").update({ retirada: ahora }).eq("enlace_id", e.id).eq("cancion_id", v.cancion_id).is("retirada", null));
+    const fila = q(await db.from("ent_aprobaciones").insert({
+      enlace_id: e.id, version_id: v.id, cancion_id: v.cancion_id,
+      quien: texto(e.nombre, 60) ?? texto(b.autor, 60) ?? "Cliente", nota: texto(b.nota, 1000),
+      etiqueta: v.etiqueta, archivo: v.archivo, bytes: v.bytes, version_creado: v.creado, cancion: c.nombre, proyecto: p.nombre,
+    }).select(CAMPOS_APR).single());
+    const { enlace_id, ...r } = fila;
+    return { aprobacion: r };
+  },
+  async retirar_aprobacion_cliente({ b, ip }) {
+    await limite(`apr:${ip}`, 10, 60);
+    const e = await enlaceValido(b.token, b.clave, ip);
+    q(await db.from("ent_aprobaciones").update({ retirada: new Date().toISOString() }).eq("id", id(b.id)).eq("enlace_id", e.id).is("retirada", null));
     return { ok: true };
   },
   // Una escucha: el navegador la crea a los 20 s sonando y la va actualizando (segundos, hasta dónde, completa).
@@ -688,7 +719,14 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
     const donde = (cid: string) => { const c: any = C.get(cid); const p: any = c && P.get(c.proyecto_id); return { cancion_id: cid, cancion: c?.nombre, proyecto_id: c?.proyecto_id, proyecto: p?.nombre, servicio: p?.servicio }; };
     const bytes = { r2: 0, sb: 0 };
     for (const v of todasV as any[]) bytes[v.almacen === "r2" ? "r2" : "sb"] += Number(v.bytes) || 0;
+    // «Se imprime»: últimas aprobaciones vigentes, con su proyecto para poder ir a la canción.
+    const apr = q(await db.from("ent_aprobaciones").select(CAMPOS_APR).is("retirada", null).order("creado", { ascending: false }).limit(20)) ?? [];
+    const idsCA = [...new Set(apr.map((a: any) => a.cancion_id).filter(Boolean))];
+    const ca = idsCA.length ? q(await db.from("ent_canciones").select("id,proyecto_id").in("id", idsCA)) ?? [] : [];
+    const CA = new Map(ca.map((c: any) => [c.id, c.proyecto_id]));
+    const EN = new Map(enl.map((e: any) => [e.id, e.nombre]));
     return {
+      aprobaciones: apr.map((a: any) => ({ ...a, proyecto_id: CA.get(a.cancion_id) ?? null, enlace: EN.get(a.enlace_id) ?? null })),
       pendientes: pend.filter((c: any) => V.has(c.version_id)).map((c: any) => ({ ...c, version: (V.get(c.version_id) as any).etiqueta, ...donde((V.get(c.version_id) as any).cancion_id) })),
       versiones: ultV.map((v: any) => ({ ...v, ...donde(v.cancion_id) })),
       enlaces: enl.map((e: any) => ({ ...limpiarEnlace(e), destino: e.carpeta_id ? (K.get(e.carpeta_id) as any)?.nombre : e.cancion_id ? (C.get(e.cancion_id) as any)?.nombre : (P.get(e.proyecto_id) as any)?.nombre })),
@@ -722,6 +760,10 @@ const PRIVADAS: Record<string, (c: Ctx & { uid: string }) => Promise<unknown>> =
     });
     const visitas = b.enlace_id ? q(await db.from("ent_visitas").select("creado,pais,ciudad,dispositivo,navegador").eq("enlace_id", id(b.enlace_id)).order("creado", { ascending: false }).limit(100)) ?? [] : [];
     return { escuchas, visitas };
+  },
+  async retirar_aprobacion({ b }) {
+    q(await db.from("ent_aprobaciones").update({ retirada: new Date().toISOString() }).eq("id", id(b.id)).is("retirada", null));
+    return { ok: true };
   },
   async editar_enlace({ b }) {
     const d: Record<string, unknown> = {};

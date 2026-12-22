@@ -215,3 +215,22 @@ returns boolean language sql stable security definer set search_path = public as
                    from ent_limites where clave = p_clave), true);
 $$;
 revoke all on function public.ent_limite_ver(text, int, int) from public, anon, authenticated;
+
+-- ---------- v0.10: «Se imprime» (aprobación de una versión por el cliente) ----------
+-- Guarda una foto de la versión aprobada (etiqueta, archivo, fecha) por si luego se borra.
+create table if not exists public.ent_aprobaciones (
+  id          uuid primary key default gen_random_uuid(),
+  enlace_id   uuid references public.ent_enlaces(id) on delete set null,
+  version_id  uuid references public.ent_versiones(id) on delete set null,
+  cancion_id  uuid references public.ent_canciones(id) on delete cascade,
+  quien       text,
+  nota        text,
+  etiqueta    text, archivo text, bytes bigint, version_creado timestamptz,
+  cancion     text, proyecto text,
+  creado      timestamptz not null default now(),
+  retirada    timestamptz
+);
+create index if not exists ent_apr_canc on public.ent_aprobaciones(cancion_id, creado desc);
+create index if not exists ent_apr_enl  on public.ent_aprobaciones(enlace_id);
+alter table public.ent_aprobaciones enable row level security;
+revoke all on public.ent_aprobaciones from anon, authenticated;

@@ -67,6 +67,14 @@ Si la función tiene los secretos de R2, los audios nuevos van a R2 (hasta ~5 GB
 - Se ven en Inicio («Últimas escuchas» y «datos» de cada enlace) y al pie de cada canción, con el número por versión.
 - Contraseñas de enlace: ahora solo cuentan los intentos fallidos (antes el sondeo de comentarios podía bloquear al cliente).
 
+## «Se imprime» (v0.10)
+- En cada canción el cliente tiene el botón «Se imprime · <versión>» para aprobar la versión elegida (con nota opcional).
+  Puede retirarlo; si aprueba otra versión de la misma canción, sustituye a la anterior.
+- Se guarda una foto de lo aprobado (versión, archivo, tamaño, fecha de subida, canción, proyecto, quién y cuándo),
+  aunque luego se borre la versión. Tabla `ent_aprobaciones`.
+- El estudio lo ve en Inicio («Se imprime»), en la cabecera de la canción, con sello en la versión y en la lista.
+  La app de Mac avisa con una notificación.
+
 ## Límites del plan gratis
 
 - 1 GB de almacenamiento y 50 MB por archivo. Un WAV estéreo 24/48 de 5 min pesa ~86 MB: para escucha sube **FLAC** (~50–60 %) o **MP3 320**. Si se queda corto: Supabase Pro (100 GB) o mover los audios a Cloudflare R2.

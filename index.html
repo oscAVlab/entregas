@@ -10,7 +10,8 @@
 <meta property="og:description" content="Escucha privada">
 <meta property="og:image" content="https://oscavlab.github.io/entregas/img/og.png">
 <title>Ferro · osc[AV]lab</title>
-<link rel="icon" type="image/png" sizes="32x32" href="img/icono-32.png">
+<link rel="icon" type="image/png" sizes="32x32" href="img/icono-claro-32.png" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/png" sizes="32x32" href="img/icono-oscuro-32.png" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="img/icono-180.png">
 <link rel="stylesheet" href="css/estilo.css">
 </head>
@@ -123,12 +124,14 @@
         </div>
         <span class="hueco"></span>
         <div class="acciones">
+          <button class="tecla imprime solo-cliente" id="tr-aprobar" title="Aprueba la versión elegida como la final">Se imprime</button>
           <button class="tecla mini solo-dueno" id="tr-compartir" title="Enlace para el cliente solo con esta canción">Compartir canción</button>
           <button class="tecla mini solo-dueno" id="tr-exportar" title="Marcas de los comentarios en min:seg (texto, Audacity, CSV o MIDI)">Exportar marcas</button>
           <button class="tecla mini fantasma solo-dueno" id="tr-editar">editar</button>
         </div>
       </div>
 
+      <div class="aprob-info solo-dueno" id="tr-aprob-info" hidden></div>
       <p class="pista-cliente" id="pista-cliente" hidden>Escribe abajo lo que oyes y pulsa Enter: el comentario queda en el segundo que está sonando. Cambia de versión con un clic (o ↑ ↓) sin perder el punto. <button class="enlace" id="pista-cerrar" type="button">entendido</button></p>
       <ol class="versiones" id="versiones"></ol>
 
