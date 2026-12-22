@@ -470,3 +470,8 @@ html[data-tema="paper"] img[src$="marca-oscuro-ancha.png"] { content: url("../im
 .selector-tema button + button { border-left: 1px solid var(--linea-2); }
 .selector-tema button[aria-pressed="true"] { background: var(--ink); color: var(--paper); box-shadow: inset 0 -2px 0 var(--turq); }
 @media (max-width: 640px) { .selector-tema button { padding: 4px 6px; } }
+
+/* display de tiempo en paper: LCD reflectivo, sin retroiluminación */
+html[data-tema="paper"] .lcd { background: #D9D6C4; border-color: #A9A190; box-shadow: inset 0 1px 3px rgba(0,0,0,.25); color: #0D0D0C; }
+html[data-tema="paper"] .lcd-total { color: #5F5B52; }
+html[data-tema="paper"] .medidor { background: #D9D6C4; border-color: #A9A190; box-shadow: inset 0 1px 2px rgba(0,0,0,.2); }

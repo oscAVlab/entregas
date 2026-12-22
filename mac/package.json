@@ -1,7 +1,7 @@
 {
   "name": "ferro",
   "productName": "Ferro",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "osc[AV]lab Ferro para Mac: entregas a clientes desde la barra de menú",
   "main": "main.js",
   "private": true,

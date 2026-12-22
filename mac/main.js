@@ -45,7 +45,8 @@ function crearVentana() {
     title: "Ferro", backgroundColor: "#0D0D0C",
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
-  win.loadURL(WEB);
+  // Siempre la última versión de la web: se vacía la caché HTTP antes de cargar.
+  win.webContents.session.clearCache().finally(() => win.loadURL(WEB));
 
   // Solo se navega dentro de Ferro; el resto se abre en el navegador.
   win.webContents.on("will-navigate", (ev, url) => {
@@ -144,7 +145,7 @@ function menuApp() {
       { label: "Salir de Ferro", accelerator: "Cmd+Q", click: () => { saliendo = true; app.quit(); } },
     ] },
     { label: "Edición", submenu: [{ role: "undo", label: "Deshacer" }, { role: "redo", label: "Rehacer" }, { type: "separator" }, { role: "cut", label: "Cortar" }, { role: "copy", label: "Copiar" }, { role: "paste", label: "Pegar" }, { role: "selectAll", label: "Seleccionar todo" }] },
-    { label: "Ver", submenu: [{ role: "reload", label: "Recargar" }, { role: "resetZoom", label: "Tamaño real" }, { role: "zoomIn", label: "Ampliar" }, { role: "zoomOut", label: "Reducir" }, { type: "separator" }, { role: "togglefullscreen", label: "Pantalla completa" }] },
+    { label: "Ver", submenu: [{ role: "reload", label: "Recargar" }, { role: "forceReload", label: "Recargar sin caché" }, { role: "resetZoom", label: "Tamaño real" }, { role: "zoomIn", label: "Ampliar" }, { role: "zoomOut", label: "Reducir" }, { type: "separator" }, { role: "togglefullscreen", label: "Pantalla completa" }] },
     { label: "Ventana", submenu: [{ role: "minimize", label: "Minimizar" }, { role: "close", label: "Cerrar ventana" }] },
   ]));
 }
