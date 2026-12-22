@@ -436,7 +436,7 @@
     const e = S.enlace || {};
     const disponible = e.caduca ? "Disponible hasta el " + new Date(e.caduca).toLocaleDateString("es-ES", { day: "numeric", month: "long" }) + "." : "";
     return [
-      h("div", { class: "bv-marca" }, h("img", { src: "img/marca.png", alt: "" }), h("span", null, "osc[AV]lab Ferro · escucha privada")),
+      h("div", { class: "bv-marca" }, h("img", { src: "img/marca-oscuro-ancha.png", alt: "" }), h("span", null, "osc[AV]lab Ferro · escucha privada")),
       h("h1", null, e.nombre ? `Hola, ${e.nombre}` : "Hola"),
       h("p", { class: "bv-titulo" }, titulo),
       detalle ? h("p", { class: "bv-detalle" }, detalle) : null,

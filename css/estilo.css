@@ -34,7 +34,7 @@ a { color: var(--turq-soft); }
   display: flex; align-items: center; gap: 14px; padding: 0 16px;
   background: var(--ink-2); border-bottom: 1px solid var(--linea);
 }
-.marca img { height: 24px; display: block; }
+.marca img { height: 22px; width: auto; display: block; }
 .titulo-app { color: var(--paper); font-weight: 500; letter-spacing: .01em; padding-left: 14px; border-left: 1px solid var(--linea-2); }
 .ruta { color: var(--tenue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .estado { font: 12px var(--mono); color: var(--turq-soft); max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
