@@ -5,7 +5,7 @@
 // - las subidas siguen con la ventana cerrada y el Mac no se duerme mientras suben.
 // No guarda claves: la sesión es la misma de la web (se pide email y contraseña).
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, Notification, shell, protocol, net, powerSaveBlocker } = require("electron");
+const { app, BrowserWindow, safeStorage, Tray, Menu, nativeImage, ipcMain, dialog, Notification, shell, protocol, net, powerSaveBlocker } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -151,6 +151,19 @@ function menuApp() {
 }
 
 // ---------- mensajes de la página ----------
+// Sesión recordada: el token de renovación se guarda cifrado por el llavero de macOS en userData/sesion.bin.
+const archivoSesion = () => path.join(app.getPath("userData"), "sesion.bin");
+ipcMain.handle("sesion-leer", (e) => {
+  if (!deConfianza(e) || !safeStorage.isEncryptionAvailable()) return null;
+  try { return safeStorage.decryptString(fs.readFileSync(archivoSesion())); } catch { return null; }
+});
+ipcMain.on("sesion-guardar", (e, refresh) => {
+  if (!deConfianza(e)) return;
+  try {
+    if (typeof refresh === "string" && refresh.length < 4096 && safeStorage.isEncryptionAvailable()) fs.writeFileSync(archivoSesion(), safeStorage.encryptString(refresh), { mode: 0o600 });
+    else fs.rmSync(archivoSesion(), { force: true });
+  } catch { /* sin sesión recordada */ }
+});
 ipcMain.on("listo", (e) => { if (!deConfianza(e)) return; listo = true; enviarCola(); });
 ipcMain.on("pendientes", (e, n) => { if (!deConfianza(e)) return; pendientes = Math.max(0, Math.min(9999, Number(n) || 0)); refrescarBarra(); });
 ipcMain.on("progreso", (e, p) => {

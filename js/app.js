@@ -64,7 +64,21 @@
 
   // ---------- sesión ----------
   function leerSesion() { try { return JSON.parse(sessionStorage.getItem("ent.ses")); } catch { return null; } }
-  function guardarSesion(s) { S.ses = s; s ? sessionStorage.setItem("ent.ses", JSON.stringify(s)) : sessionStorage.removeItem("ent.ses"); }
+  function guardarSesion(s) {
+    S.ses = s; s ? sessionStorage.setItem("ent.ses", JSON.stringify(s)) : sessionStorage.removeItem("ent.ses");
+    // En la app de Mac la sesión se recuerda entre aperturas (token de renovación cifrado en el llavero).
+    const mem = window.ferroApp?.sesion;
+    if (mem) s?.refresh ? mem.guardar(s.refresh) : mem.borrar();
+  }
+  // Al abrir la app sin sesión: renueva con el token recordado; si falla, se pide login como siempre.
+  async function recuperarSesionApp() {
+    const mem = window.ferroApp?.sesion;
+    if (S.ses || !mem || /^#\/c\//.test(location.hash)) return;
+    try {
+      const refresh = await mem.leer();
+      if (refresh) guardarSesion(await llamar("refrescar", { refresh }));
+    } catch { mem.borrar(); }
+  }
 
   async function llamar(accion, datos, auth) {
     const headers = { "content-type": "application/json" };
@@ -1725,5 +1739,5 @@
   window.addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(() => { if (S.vista) dibujarTrack(); else if (S.datos) pintarLista(); }, 120); });
   window.addEventListener("hashchange", ruta);
   window.addEventListener("unhandledrejection", (e) => estado(e.reason?.message || "Error", true));
-  ruta();
+  recuperarSesionApp().finally(ruta);
 })();

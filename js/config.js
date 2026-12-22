@@ -2,7 +2,7 @@
 window.ENTREGAS = {
   funcion: "https://ywhbfohkfxsrqrgirtlp.supabase.co/functions/v1/entregas",
   maxMB: 50, // límite por archivo del plan gratis de Supabase
-  version: "0.11.2",
+  version: "0.11.3",
   // Dirección del Worker de Cloudflare que da a cada enlace su vista previa (vacío = enlace directo a esta web)
   enlaces: "https://ferro.alejandro-mendoza-sd.workers.dev",
 };
